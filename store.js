@@ -1,7 +1,7 @@
 // Data layer. Two backends with the same shape:
 //  - FirebaseStore: real shared data (Auth email/password + Firestore)
 //  - DemoStore: local-only sample data, used when no Firebase config is set or ?demo is in the URL
-import { firebaseConfig } from "./firebase-config.js?v=8";
+import { firebaseConfig } from "./firebase-config.js?v=9";
 
 const SDK = "https://www.gstatic.com/firebasejs/13.3.0";
 // Free Gemini models (no billing needed) used through Firebase AI Logic for screenshot reading.
@@ -32,6 +32,10 @@ class FirebaseStore extends Emitter {
     this.authReady = false;
     this.profiles = {};        // uid -> profile
     this.expenses = [];        // live window, newest first
+    this.splitExpenses = [];   // every split spend ever (balances need all of them)
+    this.settlements = [];     // payments between people
+    this.trips = [];
+    this.recurring = [];       // this user's repeat-monthly templates
     this.access = "unknown";   // unknown | ok | denied
     this.loaded = false;
     this.unsubs = [];
@@ -58,7 +62,8 @@ class FirebaseStore extends Emitter {
       this.stopListening();
       this.user = u ? { uid: u.uid, email: u.email } : null;
       this.authReady = true;
-      this.profiles = {}; this.expenses = []; this.loaded = false; this.access = "unknown";
+      this.profiles = {}; this.expenses = []; this.splitExpenses = []; this.settlements = []; this.trips = []; this.recurring = [];
+      this.loaded = false; this.access = "unknown";
       if (u) this.listen();
       this.emit("auth");
     });
@@ -87,6 +92,12 @@ class FirebaseStore extends Emitter {
       this.expenses = snap.docs.map((d) => ({ id: d.id, ...d.data(), pending: d.metadata.hasPendingWrites }));
       gotExp = true; done(); this.emit("data");
     }, denied));
+    const soft = (err) => { console.error(err); };
+    const rows = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data(), pending: d.metadata.hasPendingWrites }));
+    this.unsubs.push(onSnapshot(query(collection(this.db, "expenses"), where("isSplit", "==", true)), (snap) => { this.splitExpenses = rows(snap); this.emit("data"); }, soft));
+    this.unsubs.push(onSnapshot(collection(this.db, "settlements"), (snap) => { this.settlements = rows(snap); this.emit("data"); }, soft));
+    this.unsubs.push(onSnapshot(collection(this.db, "trips"), (snap) => { this.trips = rows(snap); this.emit("data"); }, soft));
+    this.unsubs.push(onSnapshot(query(collection(this.db, "recurring"), where("uid", "==", this.user.uid)), (snap) => { this.recurring = rows(snap); this.emit("data"); }, soft));
   }
 
   liveSince() { return Date.now() - LIVE_WINDOW_DAYS * 864e5; }
@@ -134,13 +145,15 @@ class FirebaseStore extends Emitter {
   }
 
   async addExpense(e) {
-    const { collection, addDoc, serverTimestamp } = this.F;
+    const { collection, doc, setDoc, serverTimestamp } = this.F;
     // Don't await the server round trip: Firestore applies it locally at once and syncs when online.
-    addDoc(collection(this.db, "expenses"), { ...clean(e), uid: this.user.uid, reactions: {}, createdAt: serverTimestamp() }).catch(this.fail);
+    const ref = doc(collection(this.db, "expenses"));
+    setDoc(ref, { ...clean(e), uid: this.user.uid, reactions: {}, createdAt: serverTimestamp(), updatedBy: this.user.uid }).catch(this.fail);
+    return ref.id;
   }
   async updateExpense(id, e) {
     const { doc, updateDoc } = this.F;
-    updateDoc(doc(this.db, "expenses", id), clean(e)).catch(this.fail);
+    updateDoc(doc(this.db, "expenses", id), { ...clean(e), updatedBy: this.user.uid, updatedAt: Date.now() }).catch(this.fail);
   }
   async deleteExpense(id) {
     const { doc, deleteDoc } = this.F;
@@ -150,7 +163,46 @@ class FirebaseStore extends Emitter {
     const { doc, updateDoc, deleteField } = this.F;
     updateDoc(doc(this.db, "expenses", id), { [`reactions.${this.user.uid}`]: emoji || deleteField() }).catch(this.fail);
   }
+  // Settlements, trips and recurring templates share one small CRUD helper
+  async add(coll, data) {
+    const { collection, doc, setDoc } = this.F;
+    const ref = doc(collection(this.db, coll));
+    setDoc(ref, { ...cleanOther(coll, data), createdBy: this.user.uid, createdAt: Date.now() }).catch(this.fail);
+    return ref.id;
+  }
+  async update(coll, id, data) {
+    const { doc, updateDoc } = this.F;
+    updateDoc(doc(this.db, coll, id), cleanOther(coll, data, true)).catch(this.fail);
+  }
+  async remove(coll, id) {
+    const { doc, deleteDoc } = this.F;
+    deleteDoc(doc(this.db, coll, id)).catch(this.fail);
+  }
   fail = (err) => { console.error(err); this.emit("error"); };
+}
+
+const num = (v) => Math.round((Number(v) || 0) * 100) / 100;
+const moneyMap = (m) => Object.fromEntries(Object.entries(m || {}).filter(([k, v]) => k && Number(v)).slice(0, 12).map(([k, v]) => [String(k).slice(0, 64), num(v)]));
+function cleanOther(coll, d, partial = false) {
+  const out = {};
+  const put = (k, v) => { if (!partial || d[k] !== undefined) out[k] = v; };
+  if (coll === "settlements") {
+    put("from", String(d.from || "").slice(0, 64)); put("to", String(d.to || "").slice(0, 64));
+    put("amount", num(d.amount)); put("ts", Number(d.ts) || Date.now());
+    put("method", String(d.method || "upi").slice(0, 12)); put("note", String(d.note || "").slice(0, 80));
+    put("tripId", String(d.tripId || "").slice(0, 40));
+  } else if (coll === "trips") {
+    put("name", String(d.name || "Trip").slice(0, 40)); put("emoji", String(d.emoji || "🧳").slice(0, 8));
+    put("members", (Array.isArray(d.members) ? d.members : []).slice(0, 12).map(String));
+    put("start", String(d.start || "").slice(0, 10)); put("end", String(d.end || "").slice(0, 10));
+    put("budget", num(d.budget)); put("archived", !!d.archived);
+  } else if (coll === "recurring") {
+    put("uid", String(d.uid || "").slice(0, 64)); put("amount", num(d.amount)); put("cat", String(d.cat || "bills").slice(0, 20));
+    put("merchant", String(d.merchant || "").slice(0, 30)); put("note", String(d.note || "").slice(0, 80));
+    put("day", Math.min(28, Math.max(1, Math.round(Number(d.day) || 1)))); put("active", d.active !== false);
+    put("last", String(d.last || "").slice(0, 7));
+  }
+  return out;
 }
 
 function clean(e) {
@@ -172,13 +224,26 @@ function clean(e) {
     })).filter((i) => i.n);
   }
   if (e.source) out.source = String(e.source).slice(0, 10);
+  if (e.tripId !== undefined) out.tripId = String(e.tripId || "").slice(0, 40);
+  if (e.recurringId) out.recurringId = String(e.recurringId).slice(0, 40);
+  if (e.isSplit === true) {
+    out.isSplit = true;
+    out.members = [...new Set(e.members || [])].slice(0, 12).map(String);
+    out.paidBy = moneyMap(e.paidBy);
+    out.shares = moneyMap(e.shares);
+    out.method = String(e.method || "equal").slice(0, 10);
+    out.splitInput = JSON.parse(JSON.stringify(e.splitInput || {}));
+    out.hidden = false;
+  } else if (e.isSplit === false) {
+    out.isSplit = false; out.members = []; out.paidBy = {}; out.shares = {}; out.method = ""; out.splitInput = {};
+  }
   return out;
 }
 
 /* ------------------------------------------------------------------ */
 /* Demo (local only)                                                   */
 /* ------------------------------------------------------------------ */
-const DEMO_KEY = "kharcha-demo-v2";
+const DEMO_KEY = "kharcha-demo-v3";
 
 class DemoStore extends Emitter {
   constructor() {
@@ -198,9 +263,18 @@ class DemoStore extends Emitter {
     setTimeout(() => this.emit("auth"), 0);
   }
   sync() {
-    this.profiles = this.state.profiles;
-    this.expenses = [...this.state.expenses].sort((a, b) => b.ts - a.ts);
+    const st = this.state;
+    st.settlements ||= []; st.trips ||= []; st.recurring ||= [];
+    this.profiles = st.profiles;
+    this.expenses = [...st.expenses].sort((a, b) => b.ts - a.ts);
+    this.splitExpenses = this.expenses.filter((e) => e.isSplit);
+    this.settlements = st.settlements;
+    this.trips = st.trips;
+    this.recurring = st.recurring.filter((r) => r.uid === "me");
   }
+  async add(coll, data) { const id = coll[0] + Date.now() + Math.random().toString(36).slice(2, 6); this.state[coll].push({ ...cleanOther(coll, data), id, createdBy: "me", createdAt: Date.now() }); this.save(); return id; }
+  async update(coll, id, data) { const x = this.state[coll].find((r) => r.id === id); if (x) Object.assign(x, cleanOther(coll, data, true)); this.save(); }
+  async remove(coll, id) { this.state[coll] = this.state[coll].filter((r) => r.id !== id); this.save(); }
   save() {
     try { localStorage.setItem(DEMO_KEY, JSON.stringify(this.state)); } catch {}
     this.sync(); this.emit("data");
@@ -223,7 +297,7 @@ class DemoStore extends Emitter {
   async resetPassword() {}
   async signOut() { this.state.signedIn = false; this.user = null; this.save(); this.emit("auth"); }
   async saveProfile(d) { Object.assign(this.state.profiles.me, d); this.save(); }
-  async addExpense(e) { this.state.expenses.push({ ...clean(e), id: "e" + Date.now() + Math.random().toString(36).slice(2, 6), uid: "me", reactions: {} }); this.save(); }
+  async addExpense(e) { const id = "e" + Date.now() + Math.random().toString(36).slice(2, 6); this.state.expenses.push({ ...clean(e), id, uid: "me", reactions: {} }); this.save(); return id; }
   async updateExpense(id, e) { const x = this.state.expenses.find((x) => x.id === id); if (x) Object.assign(x, clean(e)); this.save(); }
   async deleteExpense(id) { this.state.expenses = this.state.expenses.filter((x) => x.id !== id); this.save(); }
   async react(id, emoji) {
@@ -236,9 +310,9 @@ class DemoStore extends Emitter {
 
 function seed() {
   const profiles = {
-    me: { uid: "me", name: "Adhil", emoji: "🦊", color: "#7C4DFF", budget: 25000 },
-    f1: { uid: "f1", name: "Arjun", emoji: "🐼", color: "#FF9500", budget: 20000 },
-    f2: { uid: "f2", name: "Meera", emoji: "🦄", color: "#FF2D78", budget: 30000 },
+    me: { uid: "me", name: "Adhil", emoji: "🦊", color: "#7C4DFF", budget: 25000, upi: "adhil@okaxis" },
+    f1: { uid: "f1", name: "Arjun", emoji: "🐼", color: "#FF9500", budget: 20000, upi: "arjun@ybl" },
+    f2: { uid: "f2", name: "Meera", emoji: "🦄", color: "#FF2D78", budget: 30000, upi: "meera@okhdfcbank" },
   };
   const notes = {
     food: ["Biryani 🔥", "Swiggy dinner", "Lunch w/ team", "Shawarma", "Pizza night"],
@@ -283,5 +357,25 @@ function seed() {
       }
     }
   }
-  return { signedIn: false, profiles, expenses };
+  // Shared spends, a past trip, a payment and some monthly bills
+  const day = 864e5, iso = (t) => new Date(t).toISOString().slice(0, 10);
+  const trip = { id: "t1", name: "Lonavala weekend", emoji: "🏞️", members: ["me", "f1", "f2"], start: iso(now - 20 * day), end: iso(now - 18 * day), budget: 9000, archived: false, createdBy: "me" };
+  const sp = (id, uid, amount, cat, merchant, note, ago, paidBy, members, tripId) => {
+    const per = Math.round((amount / members.length) * 100) / 100;
+    const shares = Object.fromEntries(members.map((m, i) => [m, i === 0 ? Math.round((amount - per * (members.length - 1)) * 100) / 100 : per]));
+    return { id, uid, amount, cat, merchant, note, ts: now - ago * day, reactions: {}, hidden: false, isSplit: true, members, paidBy, shares, method: "equal", splitInput: {}, tripId: tripId || "" };
+  };
+  expenses.push(
+    sp("x1", "me", 3600, "travel", "", "Villa booking", 20, { me: 3600 }, ["me", "f1", "f2"], "t1"),
+    sp("x2", "f1", 1890, "food", "", "Dinner at the dhaba", 19.5, { f1: 1890 }, ["me", "f1", "f2"], "t1"),
+    sp("x3", "f2", 1200, "transport", "petrol", "Fuel both ways", 18.2, { f2: 1200 }, ["me", "f1", "f2"], "t1"),
+    sp("x4", "me", 1240, "food", "zomato", "Friday pizza night", 3, { me: 1240 }, ["me", "f1", "f2"]),
+    sp("x5", "f2", 640, "fun", "bookmyshow", "Movie tickets", 1, { f2: 640 }, ["me", "f2"]),
+  );
+  const settlements = [{ id: "p1", from: "f1", to: "me", amount: 500, ts: now - 10 * day, method: "upi", note: "", tripId: "", createdBy: "f1" }];
+  const recurring = [
+    { id: "r1", uid: "me", amount: 649, cat: "fun", merchant: "netflix", note: "Netflix Premium", day: 5, active: true, last: "", createdBy: "me" },
+    { id: "r2", uid: "me", amount: 349, cat: "bills", merchant: "jio", note: "Jio recharge", day: 18, active: true, last: "", createdBy: "me" },
+  ];
+  return { signedIn: false, profiles, expenses, settlements, trips: [trip], recurring };
 }

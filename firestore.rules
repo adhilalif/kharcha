@@ -26,22 +26,55 @@ service cloud.firestore {
           && d.note is string && d.note.size() <= 80
           && d.ts is number && d.ts < request.time.toMillis() + 86400000
           && (!("merchant" in d) || (d.merchant is string && d.merchant.size() <= 30))
-          && (!("items" in d) || (d.items is list && d.items.size() <= 80));
+          && (!("items" in d) || (d.items is list && d.items.size() <= 80))
+          && (!("members" in d) || (d.members is list && d.members.size() <= 12))
+          && (!("paidBy" in d) || d.paidBy is map)
+          && (!("shares" in d) || d.shares is map);
       }
+      function isMember(d) { return d.get("isSplit", false) == true && request.auth.uid in d.get("members", []); }
       allow read: if inSquad();
       allow create: if inSquad()
         && request.resource.data.uid == request.auth.uid
-        && validExpense(request.resource.data);
-      // the owner can edit their own spend...
+        && validExpense(request.resource.data)
+        && (request.resource.data.get("isSplit", false) == false || request.auth.uid in request.resource.data.members);
       allow update: if inSquad() && (
+        // the creator can edit their own spend
         (resource.data.uid == request.auth.uid
           && request.resource.data.uid == request.auth.uid
           && validExpense(request.resource.data))
-        // ...and anyone in the squad can add or remove only their own reaction
+        // anyone in a split can edit it, like Splitwise (the creator stays the same)
+        || (isMember(resource.data)
+          && request.resource.data.uid == resource.data.uid
+          && validExpense(request.resource.data))
+        // anyone in the squad can add or remove only their own reaction
         || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(["reactions"])
           && request.resource.data.reactions.diff(resource.data.reactions).affectedKeys().hasOnly([request.auth.uid]))
       );
-      allow delete: if inSquad() && resource.data.uid == request.auth.uid;
+      allow delete: if inSquad() && (resource.data.uid == request.auth.uid || isMember(resource.data));
+    }
+
+    // Payments between two people: only they can record, change or delete them
+    match /settlements/{id} {
+      allow read: if inSquad();
+      allow create: if inSquad()
+        && (request.resource.data.from == request.auth.uid || request.resource.data.to == request.auth.uid)
+        && request.resource.data.amount is number && request.resource.data.amount > 0 && request.resource.data.amount < 10000000;
+      allow update, delete: if inSquad() && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+    }
+
+    // Trips: any member can edit; only the creator can delete
+    match /trips/{id} {
+      allow read: if inSquad();
+      allow create: if inSquad() && request.auth.uid in request.resource.data.members && request.resource.data.createdBy == request.auth.uid;
+      allow update: if inSquad() && request.auth.uid in resource.data.members;
+      allow delete: if inSquad() && resource.data.createdBy == request.auth.uid;
+    }
+
+    // Repeat-monthly templates are private to their owner
+    match /recurring/{id} {
+      allow read, delete: if inSquad() && resource.data.uid == request.auth.uid;
+      allow create: if inSquad() && request.resource.data.uid == request.auth.uid && request.resource.data.amount is number;
+      allow update: if inSquad() && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid;
     }
   }
 }

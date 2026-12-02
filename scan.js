@@ -1,5 +1,5 @@
 // Screenshot reading: image prep, the prompt Gemini gets, and parsing its answer
-import { CATS, CAT, MERCHANTS, MER, GROUPS, GRP } from "./catalog.js?v=8";
+import { CATS, CAT, MERCHANTS, MER, GROUPS, GRP } from "./catalog.js?v=9";
 const isoDay = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 export async function shrink(file) {
