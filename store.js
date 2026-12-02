@@ -1,7 +1,7 @@
 // Data layer. Two backends with the same shape:
 //  - FirebaseStore: real shared data (Auth email/password + Firestore)
 //  - DemoStore: local-only sample data, used when no Firebase config is set or ?demo is in the URL
-import { firebaseConfig } from "./firebase-config.js?v=7";
+import { firebaseConfig } from "./firebase-config.js?v=8";
 
 const SDK = "https://www.gstatic.com/firebasejs/13.3.0";
 // Free Gemini models (no billing needed) used through Firebase AI Logic for screenshot reading.

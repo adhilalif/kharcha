@@ -1,6 +1,6 @@
-import { createStore } from "./store.js?v=7";
-import { CATS, CAT, MERCHANTS, MER, GROUPS, GRP } from "./catalog.js?v=7";
-import { shrink, scanPrompt, parseScan } from "./scan.js?v=7";
+import { createStore } from "./store.js?v=8";
+import { CATS, CAT, MERCHANTS, MER, GROUPS, GRP } from "./catalog.js?v=8";
+import { shrink, scanPrompt, parseScan } from "./scan.js?v=8";
 
 /* ================================================================== */
 /* Constants                                                           */

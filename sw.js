@@ -1,8 +1,8 @@
 // Offline support: app files are network-first (so updates land right away),
 // the Firebase SDK from gstatic is cache-first. Firestore traffic is never intercepted.
-const CACHE = "kharcha-v7";
+const CACHE = "kharcha-v8";
 const SHELL = [
-  "./", "./index.html", "./styles.css?v=7", "./app.js?v=7", "./store.js?v=7", "./catalog.js?v=7", "./scan.js?v=7", "./firebase-config.js?v=7", "./manifest.webmanifest",
+  "./", "./index.html", "./styles.css?v=8", "./app.js?v=8", "./store.js?v=8", "./catalog.js?v=8", "./scan.js?v=8", "./firebase-config.js?v=8", "./manifest.webmanifest",
   "./icons/apple-touch-icon.png", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/logo.png", "./icons/favicon.png",
 ];
 

@@ -1,5 +1,5 @@
 // Screenshot reading: image prep, the prompt Gemini gets, and parsing its answer
-import { CATS, CAT, MERCHANTS, MER, GROUPS, GRP } from "./catalog.js?v=7";
+import { CATS, CAT, MERCHANTS, MER, GROUPS, GRP } from "./catalog.js?v=8";
 const isoDay = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 export async function shrink(file) {
@@ -24,9 +24,9 @@ Extract every money-OUT spend the user made. Rules:
 - One entry per real transaction or order. If the same order shows in several screenshots (order summary and payment confirmation), list it once.
 - Skip money received, refunds, cashback, failed or pending payments, and transfers between the user's own accounts.
 - amount: final amount actually paid in INR (after discounts; including delivery, packaging, taxes, tips), a plain number.
-- date: YYYY-MM-DD. Resolve "Today", "Yesterday" and weekdays from today's date. If the year is missing, use the most recent date not in the future.
+- date: YYYY-MM-DD. If no date is visible, use today. Resolve "Today", "Yesterday" and weekdays from today's date. If the year is missing, use the most recent date not in the future.
 - time: "HH:MM" 24-hour if visible, else "".
-- merchant: one of these ids when it matches, else "": ${MERCHANTS.map((m) => m.id).join(", ")}. merchantName: the shop, app or payee name as shown.
+- merchant: one of these ids ONLY when the app or brand is clearly named or shown in the screenshot (never guess from layout or colours), else "": ${MERCHANTS.map((m) => m.id).join(", ")}. merchantName: the shop, app or payee name as shown.
 - cat: one of ${CATS.map((c) => c.id).join(", ")}. For UPI payments to a shop or person, judge from the name (a vegetable vendor is groceries, a cafe is coffee; a person's name with no clue is other).
 - Petrol pumps and fuel stations (names with PETROLEUM, FUEL, HP, IOCL, Indian Oil, Bharat Petroleum, Shell, Nayara) are merchant "petrol", cat "transport". Swiggy Instamart orders are merchant "instamart". Payment app lists may show only the payee, amount and date: still return each one.
 - note: under 40 characters saying what it was, e.g. "Chicken biryani + raita" or "UPI to Ramesh Kumar".
