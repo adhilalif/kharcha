@@ -235,7 +235,7 @@ function welcomeHTML() {
       <img class="phone" src="icons/logo.png" alt="" />
     </div>
     <h1>Spend smart,<br/>with your <span>squad.</span></h1>
-    <p class="lead">Log a spend in two taps, watch your budget, and see who's the thriftiest of the three. Roast responsibly.</p>
+    <p class="lead">Log a spend in two taps, watch your budget, and see who's the thriftiest in the squad. Roast responsibly.</p>
     ${demo ? `<button class="btn primary" data-act="demo-in">Try the demo ✨</button>
       <p class="foot">Demo mode · sample data on this phone only</p>` : `
     <div class="seg" style="margin-bottom:14px">
