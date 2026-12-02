@@ -4,8 +4,9 @@
 import { firebaseConfig } from "./firebase-config.js";
 
 const SDK = "https://www.gstatic.com/firebasejs/13.3.0";
-// Free Gemini model (no billing needed) used through Firebase AI Logic for screenshot reading
-export const AI_MODEL = "gemini-3.8-flash";
+// Free Gemini models (no billing needed) used through Firebase AI Logic for screenshot reading.
+// Flash-Lite answers in a couple of seconds; Flash is the fallback when Lite is busy or fails.
+export const AI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
 const LIVE_WINDOW_DAYS = 120; // live-synced history; older months are fetched on demand
 
 export async function createStore() {
@@ -99,15 +100,18 @@ class FirebaseStore extends Emitter {
 
   // Read spend screenshots with Gemini (via Firebase AI Logic). images: [{data: base64, mimeType}]
   async scan(prompt, images) {
-    if (!this.aiModel) {
+    if (!this.ai) {
       const ai = await import(`${SDK}/firebase-ai.js`);
-      this.aiModel = ai.getGenerativeModel(ai.getAI(this.app, { backend: new ai.GoogleAIBackend() }), {
-        model: AI_MODEL,
-        generationConfig: { responseMimeType: "application/json", temperature: 0.1 },
-      });
+      const inst = ai.getAI(this.app, { backend: new ai.GoogleAIBackend() });
+      this.ai = AI_MODELS.map((model) => ai.getGenerativeModel(inst, { model, generationConfig: { responseMimeType: "application/json", temperature: 0.1 } }, { timeout: 45000 }));
     }
-    const res = await this.aiModel.generateContent([prompt, ...images.map((i) => ({ inlineData: { data: i.data, mimeType: i.mimeType } }))]);
-    return res.response.text();
+    const parts = [prompt, ...images.map((i) => ({ inlineData: { data: i.data, mimeType: i.mimeType } }))];
+    let lastErr;
+    for (const m of this.ai) {
+      try { const res = await m.generateContent(parts); return res.response.text(); }
+      catch (e) { lastErr = e; console.warn("scan model failed, trying next", e?.message); }
+    }
+    throw lastErr;
   }
 
   async signIn(email, password) {

@@ -1,0 +1,66 @@
+// Shared catalogue: categories, Indian apps/brands, grocery item groups
+export const CATS = [
+  { id: "food", name: "Food", e: "🍔", c: "#FF9500" },
+  { id: "groceries", name: "Groceries", e: "🛒", c: "#34C759" },
+  { id: "transport", name: "Transport", e: "🚕", c: "#FFB800" },
+  { id: "shopping", name: "Shopping", e: "🛍️", c: "#FF2D78" },
+  { id: "bills", name: "Bills", e: "💡", c: "#0A84FF" },
+  { id: "fun", name: "Fun", e: "🎬", c: "#AF52DE" },
+  { id: "coffee", name: "Coffee", e: "☕", c: "#A2845E" },
+  { id: "health", name: "Health", e: "💊", c: "#FF3B30" },
+  { id: "travel", name: "Travel", e: "✈️", c: "#30B0C7" },
+  { id: "other", name: "Other", e: "✨", c: "#8E8E93" },
+];
+export const CAT = Object.fromEntries(CATS.map((c) => [c.id, c]));
+// Apps & brands Indians spend on most. Picking one sets the category.
+export const MERCHANTS = [
+  { id: "zomato", name: "Zomato", e: "🍕", cat: "food" },
+  { id: "swiggy", name: "Swiggy", e: "🛵", cat: "food" },
+  { id: "zepto", name: "Zepto", e: "⚡", cat: "groceries" },
+  { id: "blinkit", name: "Blinkit", e: "🟡", cat: "groceries" },
+  { id: "instamart", name: "Instamart", e: "🥬", cat: "groceries" },
+  { id: "bigbasket", name: "BigBasket", e: "🧺", cat: "groceries" },
+  { id: "dmart", name: "DMart", e: "🏬", cat: "groceries" },
+  { id: "amazon", name: "Amazon", e: "📦", cat: "shopping" },
+  { id: "flipkart", name: "Flipkart", e: "🛍️", cat: "shopping" },
+  { id: "myntra", name: "Myntra", e: "👗", cat: "shopping" },
+  { id: "ajio", name: "Ajio", e: "👟", cat: "shopping" },
+  { id: "nykaa", name: "Nykaa", e: "💄", cat: "shopping" },
+  { id: "meesho", name: "Meesho", e: "🧵", cat: "shopping" },
+  { id: "bookmyshow", name: "BookMyShow", e: "🎟️", cat: "fun" },
+  { id: "district", name: "District", e: "🎤", cat: "fun" },
+  { id: "netflix", name: "Netflix", e: "📺", cat: "fun" },
+  { id: "hotstar", name: "JioHotstar", e: "🏏", cat: "fun" },
+  { id: "spotify", name: "Spotify", e: "🎧", cat: "fun" },
+  { id: "uber", name: "Uber", e: "🚗", cat: "transport" },
+  { id: "ola", name: "Ola", e: "🚖", cat: "transport" },
+  { id: "rapido", name: "Rapido", e: "🏍️", cat: "transport" },
+  { id: "petrol", name: "Fuel", e: "⛽", cat: "transport" },
+  { id: "irctc", name: "IRCTC", e: "🚆", cat: "travel" },
+  { id: "makemytrip", name: "MakeMyTrip", e: "🧳", cat: "travel" },
+  { id: "indigo", name: "IndiGo", e: "✈️", cat: "travel" },
+  { id: "starbucks", name: "Starbucks", e: "☕", cat: "coffee" },
+  { id: "thirdwave", name: "Third Wave", e: "🫘", cat: "coffee" },
+  { id: "pharmeasy", name: "PharmEasy", e: "💊", cat: "health" },
+  { id: "apollo", name: "Apollo", e: "🏥", cat: "health" },
+  { id: "jio", name: "Jio", e: "📶", cat: "bills" },
+  { id: "airtel", name: "Airtel", e: "📡", cat: "bills" },
+  { id: "electricity", name: "Electricity", e: "⚡", cat: "bills" },
+];
+export const MER = Object.fromEntries(MERCHANTS.map((m) => [m.id, m]));
+// Grocery item groups for basket analytics
+export const GROUPS = [
+  { id: "vegetables", name: "Vegetables", e: "🥦", c: "#34C759" },
+  { id: "fruits", name: "Fruits", e: "🍎", c: "#FF3B30" },
+  { id: "dairy", name: "Milk & dairy", e: "🥛", c: "#0A84FF" },
+  { id: "meat", name: "Meat, fish & eggs", e: "🍗", c: "#FF6B3D" },
+  { id: "staples", name: "Staples", e: "🌾", c: "#C7A15A" },
+  { id: "bakery", name: "Bread & bakery", e: "🍞", c: "#D4A373" },
+  { id: "snacks", name: "Snacks & sweets", e: "🍫", c: "#AF52DE" },
+  { id: "beverages", name: "Drinks", e: "🧃", c: "#FF9500" },
+  { id: "household", name: "Home & cleaning", e: "🧼", c: "#30B0C7" },
+  { id: "personal", name: "Personal care", e: "🧴", c: "#FF2D78" },
+  { id: "baby", name: "Baby & pets", e: "🍼", c: "#5E5CE6" },
+  { id: "other", name: "Other items", e: "🧺", c: "#8E8E93" },
+];
+export const GRP = Object.fromEntries(GROUPS.map((g) => [g.id, g]));

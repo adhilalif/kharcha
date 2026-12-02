@@ -1,0 +1,21 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>scan test</title></head><body>
+<pre id="out">running…</pre>
+<script type="module">
+import { createStore } from "../store.js";
+import { scanPrompt, parseScan, shrink } from "../scan.js";
+const out = document.getElementById("out");
+const log = (o) => { window.__res = o; out.textContent = JSON.stringify(o, null, 2); };
+(async () => {
+  const st = await createStore(); await st.init();
+  const results = {};
+  for (const name of ["order", "upi"]) {
+    const blob = await (await fetch(name + ".png")).blob();
+    const img = await shrink(new File([blob], name + ".png", { type: "image/png" }));
+    const t0 = performance.now();
+    try { const text = await st.scan(scanPrompt(1), [img]); results[name] = { ms: Math.round(performance.now() - t0), parsed: parseScan(text) }; }
+    catch (e) { results[name] = { ms: Math.round(performance.now() - t0), err: String(e?.message || e) }; }
+    log(results);
+  }
+  results.done = true; log(results);
+})();
+</script></body></html>
