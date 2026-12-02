@@ -69,7 +69,6 @@ const GROUPS = [
   { id: "other", name: "Other items", e: "🧺", c: "#8E8E93" },
 ];
 const GRP = Object.fromEntries(GROUPS.map((g) => [g.id, g]));
-const SCANNER_URL = "https://claude.ai/artifact/5PnpLhjAbMYgw7EYdALZkD";
 const REACTS = ["👀", "😱", "🔥", "👏", "🤡"];
 const AVATARS = ["🦊", "🐼", "🦄", "🐯", "🦁", "🐸", "🐵", "🐨", "🐙", "🐳", "🐧", "🦉", "🐻", "🐶", "🐱", "🐲", "👽", "🤖"];
 const COLORS = ["#7C4DFF", "#FF2D78", "#FF9500", "#34C759", "#0A84FF", "#30B0C7", "#AF52DE"];
@@ -140,14 +139,6 @@ const S = {
   lastCat: localStorage.getItem("kh-lastcat") || "food",
 };
 let store;
-// A scan result can arrive as #import=<code> (the scanner's "Open in Kharcha" link)
-function grabImport() {
-  if (!location.hash.startsWith("#import=")) return;
-  S.pendingImport = location.hash.slice(8);
-  history.replaceState(null, "", location.pathname + location.search);
-}
-grabImport();
-addEventListener("hashchange", () => { grabImport(); if (S.pendingImport && $app.dataset.view === "main") render(); });
 const $app = document.getElementById("app");
 
 /* ================================================================== */
@@ -265,7 +256,6 @@ function renderMain() {
   S.renderedTab = S.tab;
   const hero = $("[data-count]", scr);
   if (hero) countUp(hero, Number(hero.dataset.count));
-  if (S.pendingImport) { const code = S.pendingImport; S.pendingImport = null; setTimeout(() => importCode(code), 400); }
 }
 const tabBtn = (id, label) => `<button class="tab" data-act="tab:${id}"><span class="ico">${svg(id)}</span>${label}</button>`;
 
@@ -697,7 +687,7 @@ function meHTML() {
       <button class="setrow" data-act="profile"><span class="ic" style="background:#34C759">🎯</span><span class="t">Monthly budget</span><span class="v num">${fmt(budgetOf(uid))}</span><span class="chev">›</span></button>
     </div>
     <div class="list" style="margin-top:20px">
-      <button class="setrow" data-act="scan"><span class="ic" style="background:linear-gradient(135deg,#6E5BFF,#FF5C8A)">✨</span><span class="t">Scan screenshots with Claude</span><span class="chev">›</span></button>
+      <button class="setrow" data-act="scan"><span class="ic" style="background:linear-gradient(135deg,#6E5BFF,#FF5C8A)">✨</span><span class="t">Scan a screenshot</span><span class="chev">›</span></button>
       <button class="setrow" data-act="export"><span class="ic" style="background:#0A84FF">📤</span><span class="t">Export my spends (CSV)</span><span class="chev">›</span></button>
       <button class="setrow" data-act="install-help"><span class="ic" style="background:#FF9500">📲</span><span class="t">Add to Home Screen</span><span class="chev">›</span></button>
       <button class="setrow" data-act="invite"><span class="ic" style="background:#FF2D78">💌</span><span class="t">Invite a friend</span><span class="chev">›</span></button>
@@ -848,113 +838,213 @@ function openAdd(existing) {
     };
     sh.querySelector('[data-sheet="cancel"]').onclick = closeSheet;
     const scanBtn = sh.querySelector('[data-sheet="ok"]');
-    if (!existing) scanBtn.onclick = () => { closeSheet(); setTimeout(openScan, 320); };
+    if (!existing) scanBtn.onclick = () => { closeSheet(); pickScan(); };
   });
 }
 
-/* ---------------------------- Scan with Claude ---------------------------- */
-function decodeImport(text) {
-  const raw = String(text || "").trim();
-  const m = raw.match(/KHARCHA1:([A-Za-z0-9_-]+)/) || raw.match(/#import=([A-Za-z0-9_-]+)/) || raw.match(/^([A-Za-z0-9_-]{20,})$/);
-  if (!m) throw new Error("no-code");
-  let b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
-  while (b64.length % 4) b64 += "=";
-  const json = decodeURIComponent(escape(atob(b64)));
-  const data = JSON.parse(json);
-  if (!Array.isArray(data?.spends)) throw new Error("bad-shape");
-  return data.spends.map((x) => {
-    const amount = Math.round(Number(x?.amount) * 100) / 100;
+/* ---------------------------- Scan a screenshot (Gemini) ---------------------------- */
+const scanInput = Object.assign(document.createElement("input"), { type: "file", accept: "image/*", multiple: true, hidden: true });
+document.body.appendChild(scanInput);
+scanInput.addEventListener("change", () => {
+  const files = [...scanInput.files].filter((f) => /^image\//.test(f.type)).slice(0, 5);
+  scanInput.value = "";
+  if (files.length) openScan(files);
+});
+// Must run inside the tap itself so iOS opens the photo picker
+function pickScan() { scanInput.click(); }
+
+async function shrink(file) {
+  // Screenshots are tall: keep the long side ≤ 2000px so small text stays readable, send as JPEG
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+  const data = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
+  return { data, mimeType: "image/jpeg" };
+}
+
+function scanPrompt(n) {
+  const t = new Date();
+  return `You are reading ${n} screenshot(s) from an Indian user's phone: payment apps (Google Pay, PhonePe, Paytm, bank SMS), food delivery (Zomato, Swiggy), quick commerce (Zepto, Blinkit, Instamart, BigBasket), shopping (Amazon, Flipkart, Myntra), tickets (BookMyShow, District), rides (Uber, Ola, Rapido) and similar.
+Today is ${isoDay(t)} (${t.toLocaleDateString("en-IN", { weekday: "long" })}), India time.
+
+Extract every money-OUT spend the user made. Rules:
+- One entry per real transaction or order. If the same order shows in several screenshots (order summary and payment confirmation), list it once.
+- Skip money received, refunds, cashback, failed or pending payments, and transfers between the user's own accounts.
+- amount: final amount actually paid in INR (after discounts; including delivery, packaging, taxes, tips), a plain number.
+- date: YYYY-MM-DD. Resolve "Today", "Yesterday" and weekdays from today's date. If the year is missing, use the most recent date not in the future.
+- time: "HH:MM" 24-hour if visible, else "".
+- merchant: one of these ids when it matches, else "": ${MERCHANTS.map((m) => m.id).join(", ")}. merchantName: the shop, app or payee name as shown.
+- cat: one of ${CATS.map((c) => c.id).join(", ")}. For UPI payments to a shop or person, judge from the name (a vegetable vendor is groceries, a cafe is coffee; a person's name with no clue is other).
+- note: under 40 characters saying what it was, e.g. "Chicken biryani + raita" or "UPI to Ramesh Kumar".
+- items: ONLY for grocery and shopping orders whose line items are visible. Each item: n (short clean product name), q (pack size or quantity as shown, e.g. "500 ml x 2", or ""), p (price paid for that line, number, 0 if not shown), g (one of ${GROUPS.map((g) => g.id).join(", ")}). Eggs, chicken and fish are meat. Rice, atta, dal, oil, spices and sugar are staples. Add delivery or handling fees as an item with g "other" only if shown. Restaurant orders get items: [] and the dishes go in note.
+If you can't read any spend, return {"spends":[],"problem":"short reason"}.
+
+Reply with only JSON in exactly this shape:
+{"spends":[{"date":"2026-12-01","time":"20:15","amount":432,"merchant":"zepto","merchantName":"Zepto","cat":"groceries","note":"Weekly veggies","items":[{"n":"Tomato","q":"500 g","p":32,"g":"vegetables"}]}],"problem":""}`;
+}
+
+function parseScan(text) {
+  let raw = String(text || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+  const a = raw.indexOf("{"), b = raw.lastIndexOf("}");
+  const data = JSON.parse(a >= 0 ? raw.slice(a, b + 1) : raw);
+  const list = (Array.isArray(data?.spends) ? data.spends : []).map((x) => {
+    const amount = Math.round(Number(String(x?.amount ?? "").replace(/[^\d.]/g, "")) * 100) / 100;
     const merchant = MER[x?.merchant] ? x.merchant : "";
     const cat = CAT[x?.cat] ? x.cat : merchant ? MER[merchant].cat : "other";
-    let ts = new Date(`${/^\d{4}-\d{2}-\d{2}$/.test(x?.date) ? x.date : isoDay(Date.now())}T${/^\d{1,2}:\d{2}$/.test(x?.time || "") ? x.time.padStart(5, "0") : "12:00"}:00`).getTime();
-    if (!Number.isFinite(ts) || ts > Date.now()) ts = Date.now();
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(x?.date || "") ? x.date : isoDay(Date.now());
+    const time = /^\d{1,2}:\d{2}$/.test(x?.time || "") ? x.time.padStart(5, "0") : "";
     const name = String(x?.merchantName || "").slice(0, 40);
     let note = String(x?.note || "").slice(0, 60);
     if (!merchant && name && !note.toLowerCase().includes(name.toLowerCase())) note = (name + (note ? " · " + note : "")).slice(0, 80);
-    const items = Array.isArray(x?.items) ? x.items.filter((i) => i && i.n).slice(0, 80).map((i) => ({ n: String(i.n).slice(0, 60), q: String(i.q || "").slice(0, 20), p: Number(i.p) || 0, g: GRP[i.g] ? i.g : "other" })) : [];
-    return { amount, cat, merchant, note, ts, items, on: amount > 0 };
+    const items = Array.isArray(x?.items) ? x.items.filter((i) => i && i.n).slice(0, 80).map((i) => ({ n: String(i.n).slice(0, 60), q: String(i.q || "").slice(0, 20), p: Math.round((Number(i.p) || 0) * 100) / 100, g: GRP[i.g] ? i.g : "other" })) : [];
+    return { amount, merchant, cat, date, time, note, items, on: true };
   }).filter((x) => x.amount > 0);
+  return { list, problem: String(data?.problem || "") };
 }
 
-function importCode(code) {
-  let list;
-  try { list = decodeImport(code.startsWith("KHARCHA1:") || code.includes("#import=") ? code : "KHARCHA1:" + code); }
-  catch { toast("🤔", "That doesn't look like a Kharcha scan code"); return false; }
-  if (!list.length) { toast("🧾", "No spends in that scan"); return false; }
-  openReview(list);
-  return true;
-}
-
-function openScan() {
-  openSheet(`${head("Scan with Claude", "Close")}<div class="sh-body" style="padding-top:8px">
-    <div class="scan-hero" aria-hidden="true"><span class="ph">📱</span><span class="arrow">→</span><span class="spark">✨</span><span class="arrow">→</span><span class="ph">🧾</span></div>
-    <p class="scan-lead">Screenshot an order or your GPay history. Claude reads the date, amount, app, category and grocery items, using your own Claude plan.</p>
-    <div class="card pad"><ol class="steps">
-      <li><b class="n">1</b><span>Open the scanner and add your screenshots, then tap <b>Read with Claude</b>.</span></li>
-      <li><b class="n">2</b><span>Tap <b>Copy for Kharcha</b> there.</span></li>
-      <li><b class="n">3</b><span>Come back here and tap <b>Paste result</b>.</span></li>
-    </ol></div>
-    <a class="btn plain" style="margin-top:14px" href="${SCANNER_URL}" target="_blank" rel="noopener">Open scanner ↗</a>
-    <button class="btn primary" id="sc-paste">📋 Paste result</button>
-    <div class="fields" id="sc-manual" style="margin-top:12px" hidden>
-      <div class="field"><input id="sc-code" type="text" placeholder="Long-press here and paste the code" autocapitalize="off" autocomplete="off" spellcheck="false" /></div>
-    </div>
-    <button class="btn plain" id="sc-use" hidden>Use this code</button>
-  </div>`, (sh) => {
-    sh.querySelector('[data-sheet="cancel"]').onclick = closeSheet;
-    const showManual = () => { $("#sc-manual", sh).hidden = false; $("#sc-use", sh).hidden = false; $("#sc-code", sh).focus(); };
-    $("#sc-paste", sh).onclick = async () => {
-      try {
-        const t = await navigator.clipboard.readText();
-        if (t && (t.includes("KHARCHA1:") || t.includes("#import="))) { closeSheet(); setTimeout(() => importCode(t.trim()), 320); return; }
-        toast("📋", "No scan code on the clipboard yet");
-      } catch { toast("📋", "Paste the code into the box below"); }
-      showManual();
-    };
-    $("#sc-use", sh).onclick = () => { const v = $("#sc-code", sh).value.trim(); if (!v) return; closeSheet(); setTimeout(() => importCode(v), 320); };
-  });
-}
-
-function openReview(list) {
+const tsOf = (x) => { let t = new Date(`${x.date}T${x.time || "12:00"}:00`).getTime(); if (!Number.isFinite(t) || t > Date.now()) t = Date.now(); return t; };
+function markDupes(list) {
   const mine = of(me());
   for (const x of list) {
-    x.dupe = mine.some((e) => sod(e.ts) === sod(x.ts) && Math.abs(e.amount - x.amount) < 1 && (!x.merchant || !e.merchant || e.merchant === x.merchant));
+    const t = tsOf(x);
+    x.dupe = mine.some((e) => sod(e.ts) === sod(t) && Math.abs(e.amount - x.amount) < 1 && (!x.merchant || !e.merchant || e.merchant === x.merchant));
     if (x.dupe) x.on = false;
   }
-  const row = (x, i) => {
-    const m = MER[x.merchant], c = CAT[x.cat];
-    return `<div class="rv ${x.on ? "" : "off"}" data-i="${i}">
-      <button class="rv-check" data-t="${i}" aria-label="${x.on ? "Skip" : "Include"} this spend">${x.on ? "✓" : ""}</button>
-      <div class="ic" style="--c:${c.c}">${m ? m.e : c.e}</div>
-      <div class="tx"><div class="t1">${esc(m ? m.name : x.note || c.name)}</div>
-        <div class="t2">${dayLabel(x.ts)} · ${timeOf(x.ts)}${x.items.length ? ` · ${x.items.length} items` : ""}${x.dupe ? ` · <span style="color:var(--orange)">looks already added</span>` : ""}</div>
-        ${m && x.note ? `<div class="t2">${esc(x.note)}</div>` : ""}
-        ${x.items.length ? `<div class="t2">${basketLine(x.items)}</div>` : ""}
-        <select class="rv-cat" data-c="${i}" aria-label="Category">${CATS.map((k) => `<option value="${k.id}" ${k.id === x.cat ? "selected" : ""}>${k.e} ${k.name}</option>`).join("")}</select>
-      </div>
-      <div class="amt num">${fmt(x.amount)}</div>
-    </div>`;
-  };
-  const total = () => list.filter((x) => x.on).reduce((a, x) => a + x.amount, 0);
-  const label = () => { const n = list.filter((x) => x.on).length; return n ? `Add ${n} spend${n > 1 ? "s" : ""} · ${fmt(total())}` : "Nothing selected"; };
-  openSheet(`${head(`Review ${list.length} spend${list.length > 1 ? "s" : ""}`, "Cancel")}<div class="sh-body">
-    <p class="scan-lead" style="margin:4px 4px 12px">Untick anything you've already logged. Tap a category to change it.</p>
-    <div class="list" id="rv-list">${list.map(row).join("")}</div>
-    <button class="btn primary" id="rv-add" style="margin-top:14px">${label()}</button>
-  </div>`, (sh) => {
-    sh.querySelector('[data-sheet="cancel"]').onclick = closeSheet;
-    const paint = () => { $("#rv-list", sh).innerHTML = list.map(row).join(""); const b = $("#rv-add", sh); b.textContent = label(); b.disabled = !list.some((x) => x.on); };
-    $("#rv-list", sh).addEventListener("click", (e) => { const t = e.target.closest("[data-t]"); if (!t) return; const x = list[+t.dataset.t]; x.on = !x.on; paint(); });
-    $("#rv-list", sh).addEventListener("change", (e) => { const sel = e.target.closest("[data-c]"); if (!sel) return; list[+sel.dataset.c].cat = sel.value; paint(); });
-    paint();
-    $("#rv-add", sh).onclick = async () => {
-      const chosen = list.filter((x) => x.on);
-      if (!chosen.length) return;
-      closeSheet();
-      for (const x of chosen) await store.addExpense({ amount: x.amount, cat: x.cat, merchant: x.merchant, note: x.note, ts: x.ts, hidden: false, items: x.items.length ? x.items : undefined, source: "scan" });
-      toast("✨", `Added ${chosen.length} spend${chosen.length > 1 ? "s" : ""} · ${fmt(chosen.reduce((a, x) => a + x.amount, 0))}`);
-      S.tab = "home"; render();
+}
+
+function openScan(files) {
+  const urls = files.map((f) => URL.createObjectURL(f));
+  const st = { phase: "reading", list: [], problem: "", ctl: { cancelled: false } };
+  openSheet(`${head("Scan", "Cancel")}<div class="sh-body" id="sc-body"></div>`, (sh) => {
+    const body = $("#sc-body", sh);
+    const cleanup = () => { st.ctl.cancelled = true; urls.forEach((u) => URL.revokeObjectURL(u)); };
+    sh.querySelector('[data-sheet="cancel"]').onclick = () => { cleanup(); closeSheet(); };
+    const thumbs = () => `<div class="sc-thumbs">${urls.map((u) => `<img src="${u}" alt="" />`).join("")}</div>`;
+
+    const card = (x, i) => {
+      const m = MER[x.merchant], c = CAT[x.cat];
+      const itemsSum = x.items.reduce((a, it) => a + (Number(it.p) || 0), 0);
+      return `<article class="sc-card ${x.on ? "" : "off"}" data-i="${i}" style="--c:${c.c}">
+        <div class="sc-top">
+          <button class="rv-check" data-act2="toggle" aria-label="${x.on ? "Skip" : "Include"} this spend">${x.on ? "✓" : ""}</button>
+          <div class="ic">${m ? m.e : c.e}</div>
+          <select class="sc-mer" data-f="merchant" aria-label="App or shop"><option value="">${esc(x.note && !m ? "Other shop" : "No app")}</option>${MERCHANTS.map((mm) => `<option value="${mm.id}" ${mm.id === x.merchant ? "selected" : ""}>${mm.e} ${esc(mm.name)}</option>`).join("")}</select>
+          <label class="sc-amt num">₹<input data-f="amount" inputmode="decimal" value="${x.amount}" aria-label="Amount" /></label>
+        </div>
+        ${x.dupe ? `<div class="sc-warn">Looks like you've already logged this one, so it's unticked.</div>` : ""}
+        <div class="sc-grid">
+          <select data-f="cat" aria-label="Category">${CATS.map((k) => `<option value="${k.id}" ${k.id === x.cat ? "selected" : ""}>${k.e} ${k.name}</option>`).join("")}</select>
+          <input type="date" data-f="date" value="${x.date}" max="${isoDay(Date.now())}" aria-label="Date" />
+        </div>
+        <input class="sc-note" data-f="note" value="${esc(x.note)}" maxlength="60" placeholder="What was it?" aria-label="Note" />
+        ${x.items.length ? `<div class="sc-items">
+          <div class="sc-ih"><span>${x.items.length} item${x.items.length > 1 ? "s" : ""}</span><span class="num">${fmt(itemsSum)}</span></div>
+          ${x.items.map((it, j) => `<div class="sc-it" data-j="${j}">
+            <select data-g aria-label="Item type">${GROUPS.map((g) => `<option value="${g.id}" ${g.id === it.g ? "selected" : ""}>${g.e}</option>`).join("")}</select>
+            <input data-n value="${esc(it.n)}" aria-label="Item name" />
+            <input data-p class="num" inputmode="decimal" value="${it.p || ""}" placeholder="₹" aria-label="Item price" />
+            <button data-act2="rm-item" aria-label="Remove item">✕</button>
+          </div>`).join("")}
+        </div>` : ""}
+      </article>`;
     };
+    const footer = () => {
+      const on = st.list.filter((x) => x.on);
+      return on.length ? `Add ${on.length} spend${on.length > 1 ? "s" : ""} · ${fmt(on.reduce((a, x) => a + (Number(x.amount) || 0), 0))}` : "Nothing selected";
+    };
+    const paint = () => {
+      if (st.phase === "reading") {
+        body.innerHTML = `${thumbs()}
+          <div class="sc-reading"><div class="sc-spark">✨</div><b>Reading your screenshot${urls.length > 1 ? "s" : ""}…</b><span>Picking out amounts, dates, apps and items</span></div>
+          <div class="sc-skel"><i></i><i></i><i></i></div>`;
+      } else if (st.phase === "error") {
+        body.innerHTML = `${thumbs()}<div class="empty"><div class="art">🧐</div><h4>Couldn't read that</h4><p>${esc(st.problem)}</p></div>
+          <button class="btn primary" id="sc-retry">Try again</button><button class="btn plain" id="sc-other">Choose other screenshots</button><button class="btn plain" id="sc-manual">Add it by hand</button>`;
+        $("#sc-retry", body).onclick = run;
+        $("#sc-other", body).onclick = () => { cleanup(); closeSheet(); pickScan(); };
+        $("#sc-manual", body).onclick = () => { cleanup(); closeSheet(); setTimeout(() => openAdd(), 320); };
+      } else {
+        const total = st.list.reduce((a, x) => a + x.amount, 0);
+        body.innerHTML = `<div class="sc-found"><span class="sc-badge">✨ Found ${st.list.length} spend${st.list.length > 1 ? "s" : ""}</span><b class="num">${fmt(total)}</b><small>Check the details, fix anything that's off, then add.</small></div>
+          <div id="sc-cards">${st.list.map(card).join("")}</div>
+          <button class="btn primary" id="sc-add">${footer()}</button>
+          <button class="btn plain" id="sc-more">Scan another</button>`;
+        bindCards();
+      }
+    };
+    const refreshFooter = () => { const b = $("#sc-add", body); if (b) { b.textContent = footer(); b.disabled = !st.list.some((x) => x.on); } };
+    function bindCards() {
+      const wrap = $("#sc-cards", body);
+      wrap.addEventListener("input", (e) => {
+        const cardEl = e.target.closest(".sc-card"); if (!cardEl) return;
+        const x = st.list[+cardEl.dataset.i];
+        const f = e.target.dataset.f;
+        if (f === "amount") x.amount = Math.round((Number(e.target.value.replace(/[^\d.]/g, "")) || 0) * 100) / 100;
+        else if (f === "note") x.note = e.target.value;
+        const row = e.target.closest(".sc-it");
+        if (row) { const it = x.items[+row.dataset.j]; if (e.target.hasAttribute("data-n")) it.n = e.target.value; if (e.target.hasAttribute("data-p")) it.p = Number(e.target.value.replace(/[^\d.]/g, "")) || 0; }
+        refreshFooter();
+      });
+      wrap.addEventListener("change", (e) => {
+        const cardEl = e.target.closest(".sc-card"); if (!cardEl) return;
+        const i = +cardEl.dataset.i, x = st.list[i];
+        const f = e.target.dataset.f;
+        if (f === "merchant") { x.merchant = e.target.value; if (x.merchant) x.cat = MER[x.merchant].cat; }
+        else if (f === "cat") x.cat = e.target.value;
+        else if (f === "date" && e.target.value) x.date = e.target.value;
+        const row = e.target.closest(".sc-it");
+        if (row && e.target.hasAttribute("data-g")) x.items[+row.dataset.j].g = e.target.value;
+        if (f === "merchant" || f === "cat") { cardEl.outerHTML = card(x, i); }
+        refreshFooter();
+      });
+      wrap.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-act2]"); if (!btn) return;
+        const cardEl = btn.closest(".sc-card"); const i = +cardEl.dataset.i, x = st.list[i];
+        if (btn.dataset.act2 === "toggle") x.on = !x.on;
+        if (btn.dataset.act2 === "rm-item") x.items.splice(+btn.closest(".sc-it").dataset.j, 1);
+        cardEl.outerHTML = card(x, i);
+        refreshFooter();
+      });
+      $("#sc-more", body).onclick = () => { cleanup(); closeSheet(); pickScan(); };
+      $("#sc-add", body).onclick = async () => {
+        const chosen = st.list.filter((x) => x.on && x.amount > 0);
+        if (!chosen.length) return;
+        cleanup(); closeSheet();
+        for (const x of chosen) {
+          const items = x.items.filter((it) => String(it.n).trim());
+          await store.addExpense({ amount: x.amount, cat: x.cat, merchant: x.merchant, note: String(x.note || "").trim(), ts: tsOf(x), hidden: false, items: items.length ? items : undefined, source: "scan" });
+        }
+        toast("✨", `Added ${chosen.length} spend${chosen.length > 1 ? "s" : ""} · ${fmt(chosen.reduce((a, x) => a + x.amount, 0))}`);
+        S.tab = "home"; render();
+      };
+      refreshFooter();
+    }
+    async function run() {
+      st.phase = "reading"; paint();
+      try {
+        const images = await Promise.all(files.map(shrink));
+        const text = await store.scan(scanPrompt(files.length), images);
+        if (st.ctl.cancelled) return;
+        const { list, problem } = parseScan(text);
+        if (!list.length) { st.phase = "error"; st.problem = problem || "No spends found in that screenshot. Try one that shows the amount and date clearly."; }
+        else { markDupes(list); st.list = list; st.phase = "results"; }
+      } catch (e) {
+        if (st.ctl.cancelled) return;
+        console.error(e);
+        const msg = String(e?.message || e);
+        st.phase = "error";
+        st.problem = /quota|429|RESOURCE_EXHAUSTED/i.test(msg) ? "The free Gemini limit is used up for now. Try again in a little while, or add it by hand."
+          : /network|fetch|offline/i.test(msg) || !navigator.onLine ? "You seem to be offline. Scanning needs internet."
+          : e instanceof SyntaxError ? "The answer came back garbled. Tap Try again."
+          : "Something went wrong reading that. Tap Try again.";
+      }
+      paint();
+    }
+    run();
   });
 }
 
@@ -1057,7 +1147,7 @@ document.addEventListener("click", async (ev) => {
     case "profile": openProfile(); break;
     case "see-all": openAllHistory(); break;
     case "export": exportCSV(); break;
-    case "scan": openScan(); break;
+    case "scan": pickScan(); break;
     case "install-help": openInstallHelp(); break;
     case "invite": invite(); break;
     case "dismiss-install": localStorage.setItem("kh-install-x", "1"); render(); break;

@@ -3,7 +3,9 @@
 //  - DemoStore: local-only sample data, used when no Firebase config is set or ?demo is in the URL
 import { firebaseConfig } from "./firebase-config.js";
 
-const SDK = "https://www.gstatic.com/firebasejs/10.12.2";
+const SDK = "https://www.gstatic.com/firebasejs/13.3.0";
+// Free Gemini model (no billing needed) used through Firebase AI Logic for screenshot reading
+export const AI_MODEL = "gemini-3.8-flash";
 const LIVE_WINDOW_DAYS = 120; // live-synced history; older months are fetched on demand
 
 export async function createStore() {
@@ -42,6 +44,7 @@ class FirebaseStore extends Emitter {
     ]);
     this.A = authMod; this.F = fsMod;
     const app = appMod.initializeApp(this.config);
+    this.app = app;
     this.auth = authMod.getAuth(app);
     try {
       this.db = fsMod.initializeFirestore(app, {
@@ -92,6 +95,19 @@ class FirebaseStore extends Emitter {
     const q = query(collection(this.db, "expenses"), where("ts", ">=", start), where("ts", "<", end), orderBy("ts", "desc"));
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  }
+
+  // Read spend screenshots with Gemini (via Firebase AI Logic). images: [{data: base64, mimeType}]
+  async scan(prompt, images) {
+    if (!this.aiModel) {
+      const ai = await import(`${SDK}/firebase-ai.js`);
+      this.aiModel = ai.getGenerativeModel(ai.getAI(this.app, { backend: new ai.GoogleAIBackend() }), {
+        model: AI_MODEL,
+        generationConfig: { responseMimeType: "application/json", temperature: 0.1 },
+      });
+    }
+    const res = await this.aiModel.generateContent([prompt, ...images.map((i) => ({ inlineData: { data: i.data, mimeType: i.mimeType } }))]);
+    return res.response.text();
   }
 
   async signIn(email, password) {
@@ -184,6 +200,17 @@ class DemoStore extends Emitter {
   }
   liveSince() { return 0; }
   async fetchRange(start, end) { return this.expenses.filter((e) => e.ts >= start && e.ts < end); }
+  async scan() {
+    await new Promise((r) => setTimeout(r, 1800));
+    const d = new Date(), iso = (t) => { const x = new Date(t); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+    return JSON.stringify({ spends: [
+      { date: iso(d), time: "19:42", amount: 486, merchant: "zepto", merchantName: "Zepto", cat: "groceries", note: "Evening top-up", items: [
+        { n: "Tomato", q: "500 g", p: 29, g: "vegetables" }, { n: "Coriander", q: "1 bunch", p: 12, g: "vegetables" }, { n: "Banana Robusta", q: "6 pcs", p: 48, g: "fruits" },
+        { n: "Amul Taaza Toned Milk", q: "1 L x 2", p: 136, g: "dairy" }, { n: "Farm eggs", q: "12 pcs", p: 96, g: "meat" }, { n: "Vim dishwash gel", q: "500 ml", p: 115, g: "household" }, { n: "Delivery & handling", q: "", p: 50, g: "other" }] },
+      { date: iso(d - 864e5), time: "21:10", amount: 642, merchant: "zomato", merchantName: "Zomato", cat: "food", note: "Chicken biryani + raita", items: [] },
+      { date: iso(d - 2 * 864e5), time: "08:05", amount: 120, merchant: "", merchantName: "Raju Vegetable Stall", cat: "groceries", note: "UPI payment", items: [] },
+    ], problem: "" });
+  }
   async signIn() { this.state.signedIn = true; this.user = { uid: "me", email: "you@demo" }; this.save(); this.emit("auth"); }
   async signUp(name) { await this.signIn(); if (name) this.state.profiles.me.name = name; this.save(); return "me"; }
   async resetPassword() {}
