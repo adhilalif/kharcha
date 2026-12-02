@@ -48,7 +48,11 @@ export function parseScan(text) {
     const time = /^\d{1,2}:\d{2}$/.test(x?.time || "") ? x.time.padStart(5, "0") : "";
     const name = String(x?.merchantName || "").slice(0, 40);
     let note = String(x?.note || "").slice(0, 60);
-    if (!merchant && name && !note.toLowerCase().includes(name.toLowerCase())) note = (name + (note ? " · " + note : "")).slice(0, 80);
+    if (!merchant && name) {
+      const n = name.toLowerCase(), t = note.toLowerCase();
+      if (!t || n.includes(t)) note = name;
+      else if (!t.includes(n)) note = (name + " · " + note).slice(0, 80);
+    }
     const items = Array.isArray(x?.items) ? x.items.filter((i) => i && i.n).slice(0, 80).map((i) => ({ n: String(i.n).slice(0, 60), q: String(i.q || "").slice(0, 20), p: Math.round((Number(i.p) || 0) * 100) / 100, g: GRP[i.g] ? i.g : "other" })) : [];
     return { amount, merchant, cat, date, time, note, items, on: true };
   }).filter((x) => x.amount > 0);
