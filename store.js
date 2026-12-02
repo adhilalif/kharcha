@@ -1,7 +1,7 @@
 // Data layer. Two backends with the same shape:
 //  - FirebaseStore: real shared data (Auth email/password + Firestore)
 //  - DemoStore: local-only sample data, used when no Firebase config is set or ?demo is in the URL
-import { firebaseConfig } from "./firebase-config.js?v=9";
+import { firebaseConfig } from "./firebase-config.js?v=10";
 
 const SDK = "https://www.gstatic.com/firebasejs/13.3.0";
 // Free Gemini models (no billing needed) used through Firebase AI Logic for screenshot reading.
@@ -62,7 +62,7 @@ class FirebaseStore extends Emitter {
       this.stopListening();
       this.user = u ? { uid: u.uid, email: u.email } : null;
       this.authReady = true;
-      this.profiles = {}; this.expenses = []; this.splitExpenses = []; this.settlements = []; this.trips = []; this.recurring = [];
+      this.profiles = {}; this.expenses = []; this.splitExpenses = []; this.settlements = []; this.trips = []; this.recurring = []; this.comments = []; this.commentsBy = {}; this.categories = [];
       this.loaded = false; this.access = "unknown";
       if (u) this.listen();
       this.emit("auth");
@@ -98,6 +98,8 @@ class FirebaseStore extends Emitter {
     this.unsubs.push(onSnapshot(collection(this.db, "settlements"), (snap) => { this.settlements = rows(snap); this.emit("data"); }, soft));
     this.unsubs.push(onSnapshot(collection(this.db, "trips"), (snap) => { this.trips = rows(snap); this.emit("data"); }, soft));
     this.unsubs.push(onSnapshot(query(collection(this.db, "recurring"), where("uid", "==", this.user.uid)), (snap) => { this.recurring = rows(snap); this.emit("data"); }, soft));
+    this.unsubs.push(onSnapshot(collection(this.db, "comments"), (snap) => { this.comments = rows(snap); this.commentsBy = byEid(this.comments); this.emit("data"); }, soft));
+    this.unsubs.push(onSnapshot(collection(this.db, "categories"), (snap) => { this.categories = rows(snap); this.emit("data"); }, soft));
   }
 
   liveSince() { return Date.now() - LIVE_WINDOW_DAYS * 864e5; }
@@ -182,6 +184,7 @@ class FirebaseStore extends Emitter {
 }
 
 const num = (v) => Math.round((Number(v) || 0) * 100) / 100;
+function byEid(list) { const m = {}; for (const c of [...list].sort((a, b) => a.ts - b.ts)) (m[c.eid] ||= []).push(c); return m; }
 const moneyMap = (m) => Object.fromEntries(Object.entries(m || {}).filter(([k, v]) => k && Number(v)).slice(0, 12).map(([k, v]) => [String(k).slice(0, 64), num(v)]));
 function cleanOther(coll, d, partial = false) {
   const out = {};
@@ -196,6 +199,12 @@ function cleanOther(coll, d, partial = false) {
     put("members", (Array.isArray(d.members) ? d.members : []).slice(0, 12).map(String));
     put("start", String(d.start || "").slice(0, 10)); put("end", String(d.end || "").slice(0, 10));
     put("budget", num(d.budget)); put("archived", !!d.archived);
+  } else if (coll === "comments") {
+    put("eid", String(d.eid || "").slice(0, 40)); put("uid", String(d.uid || "").slice(0, 64));
+    put("text", String(d.text || "").slice(0, 300)); put("ts", Number(d.ts) || Date.now());
+  } else if (coll === "categories") {
+    put("name", String(d.name || "").slice(0, 20)); put("e", String(d.e || "🏷️").slice(0, 8));
+    put("c", /^#[0-9a-f]{6}$/i.test(d.c || "") ? d.c : "#8E8E93");
   } else if (coll === "recurring") {
     put("uid", String(d.uid || "").slice(0, 64)); put("amount", num(d.amount)); put("cat", String(d.cat || "bills").slice(0, 20));
     put("merchant", String(d.merchant || "").slice(0, 30)); put("note", String(d.note || "").slice(0, 80));
@@ -243,7 +252,7 @@ function clean(e) {
 /* ------------------------------------------------------------------ */
 /* Demo (local only)                                                   */
 /* ------------------------------------------------------------------ */
-const DEMO_KEY = "kharcha-demo-v3";
+const DEMO_KEY = "kharcha-demo-v4";
 
 class DemoStore extends Emitter {
   constructor() {
@@ -264,13 +273,15 @@ class DemoStore extends Emitter {
   }
   sync() {
     const st = this.state;
-    st.settlements ||= []; st.trips ||= []; st.recurring ||= [];
+    st.settlements ||= []; st.trips ||= []; st.recurring ||= []; st.comments ||= []; st.categories ||= [];
     this.profiles = st.profiles;
     this.expenses = [...st.expenses].sort((a, b) => b.ts - a.ts);
     this.splitExpenses = this.expenses.filter((e) => e.isSplit);
     this.settlements = st.settlements;
     this.trips = st.trips;
     this.recurring = st.recurring.filter((r) => r.uid === "me");
+    this.comments = st.comments; this.commentsBy = byEid(st.comments);
+    this.categories = st.categories;
   }
   async add(coll, data) { const id = coll[0] + Date.now() + Math.random().toString(36).slice(2, 6); this.state[coll].push({ ...cleanOther(coll, data), id, createdBy: "me", createdAt: Date.now() }); this.save(); return id; }
   async update(coll, id, data) { const x = this.state[coll].find((r) => r.id === id); if (x) Object.assign(x, cleanOther(coll, data, true)); this.save(); }
@@ -372,10 +383,18 @@ function seed() {
     sp("x4", "me", 1240, "food", "zomato", "Friday pizza night", 3, { me: 1240 }, ["me", "f1", "f2"]),
     sp("x5", "f2", 640, "fun", "bookmyshow", "Movie tickets", 1, { f2: 640 }, ["me", "f2"]),
   );
+  // a few habits so "Tap to log again" has something to show
+  [1, 4, 8, 12].forEach((d, i) => expenses.push({ id: "u" + i, uid: "me", cat: "coffee", merchant: "thirdwave", amount: 310, note: "Flat white", ts: now - d * day - 3 * 36e5, reactions: {}, hidden: false }));
+  [2, 6, 9].forEach((d, i) => expenses.push({ id: "v" + i, uid: "me", cat: "transport", merchant: "rapido", amount: 85, note: "Rapido to office", ts: now - d * day - 5 * 36e5, reactions: {}, hidden: false }));
   const settlements = [{ id: "p1", from: "f1", to: "me", amount: 500, ts: now - 10 * day, method: "upi", note: "", tripId: "", createdBy: "f1" }];
   const recurring = [
     { id: "r1", uid: "me", amount: 649, cat: "fun", merchant: "netflix", note: "Netflix Premium", day: 5, active: true, last: "", createdBy: "me" },
     { id: "r2", uid: "me", amount: 349, cat: "bills", merchant: "jio", note: "Jio recharge", day: 18, active: true, last: "", createdBy: "me" },
   ];
-  return { signedIn: false, profiles, expenses, settlements, trips: [trip], recurring };
+  const comments = [
+    { id: "c1", eid: "x2", uid: "f2", text: "Best dal makhani of my life 🤤", ts: now - 19.4 * day, createdBy: "f2" },
+    { id: "c2", eid: "x2", uid: "me", text: "Who ordered the third butter naan though", ts: now - 19.3 * day, createdBy: "me" },
+    { id: "c3", eid: "x4", uid: "f1", text: "Worth it 🍕", ts: now - 2.9 * day, createdBy: "f1" },
+  ];
+  return { signedIn: false, profiles, expenses, settlements, trips: [trip], recurring, comments, categories: [] };
 }

@@ -70,6 +70,22 @@ service cloud.firestore {
       allow delete: if inSquad() && resource.data.createdBy == request.auth.uid;
     }
 
+    // Comments on spends: anyone in the squad can post; only the author can delete
+    match /comments/{id} {
+      allow read: if inSquad();
+      allow create: if inSquad() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 300;
+      allow delete: if inSquad() && resource.data.uid == request.auth.uid;
+    }
+
+    // Custom categories are shared; only whoever made one can change or delete it
+    match /categories/{id} {
+      allow read: if inSquad();
+      allow create: if inSquad() && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 20;
+      allow update, delete: if inSquad() && resource.data.createdBy == request.auth.uid;
+    }
+
     // Repeat-monthly templates are private to their owner
     match /recurring/{id} {
       allow read, delete: if inSquad() && resource.data.uid == request.auth.uid;

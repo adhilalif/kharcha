@@ -1,7 +1,7 @@
-import { createStore } from "./store.js?v=9";
-import { CATS, CAT, MERCHANTS, MER, GROUPS, GRP } from "./catalog.js?v=9";
-import { shrink, scanPrompt, parseScan } from "./scan.js?v=9";
-import { computeShares, computePaid, shareOf, netBalances, pairwise, between, simplify, upiLinks } from "./money.js?v=9";
+import { createStore } from "./store.js?v=10";
+import { CATS, CAT, MERCHANTS, MER, GROUPS, GRP } from "./catalog.js?v=10";
+import { shrink, scanPrompt, parseScan } from "./scan.js?v=10";
+import { computeShares, computePaid, shareOf, netBalances, pairwise, between, simplify, upiLinks } from "./money.js?v=10";
 
 /* ================================================================== */
 /* Constants                                                           */
@@ -98,7 +98,14 @@ const nameOf = (uid) => (uid === me() ? "You" : prof(uid).name || "Someone");
 const members = () => Object.values(store.profiles).sort((a, b) => (a.uid === me() ? -1 : b.uid === me() ? 1 : (a.name || "").localeCompare(b.name || "")));
 const inRange = (list, a, b) => list.filter((e) => e.ts >= a && e.ts < b);
 // Every spend we know about: the live window plus all split spends (balances need all of them)
-const allExp = () => { const m = new Map(); for (const e of store.expenses) m.set(e.id, e); for (const e of store.splitExpenses || []) m.set(e.id, e); return [...m.values()].sort((a, b) => b.ts - a.ts); };
+const pendingDel = new Map(); // id -> timer (deletes wait 5 s so they can be undone)
+const allExp = () => { const m = new Map(); for (const e of store.expenses) if (!pendingDel.has(e.id)) m.set(e.id, e); for (const e of store.splitExpenses || []) if (!pendingDel.has(e.id)) m.set(e.id, e); return [...m.values()].sort((a, b) => b.ts - a.ts); };
+function deleteWithUndo(e) {
+  if (!e || pendingDel.has(e.id)) return;
+  pendingDel.set(e.id, setTimeout(() => { pendingDel.delete(e.id); store.deleteExpense(e.id); }, 5200));
+  render();
+  toast("🗑️", `Deleted ${e.note || MER[e.merchant]?.name || CAT[e.cat]?.name || "spend"}`, { action: "Undo", onAction: () => { clearTimeout(pendingDel.get(e.id)); pendingDel.delete(e.id); render(); toast("↩️", "Restored"); } });
+}
 const findExp = (id) => allExp().find((e) => e.id === id);
 // A spend as one person experiences it: split spends count only their share (opening balances aren't spending)
 function asShare(e, uid) {
@@ -163,6 +170,7 @@ function avatar(uid, size = "") {
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
   store = await createStore();
   store.on((evt) => {
+    applyCustomCats();
     if (evt === "error") toast("⚠️", "Couldn't sync — will retry");
     if (evt === "auth") { S.renderedTab = null; S.cache = {}; }
     render();
@@ -222,6 +230,7 @@ function renderMain() {
         ${tabBtn("stats", "Insights")}${tabBtn("me", "Me")}
       </nav>`;
     const scr = $(".screen", $app), nav = $(".navbar", $app);
+    bindFab($(".fab", $app));
     scr.addEventListener("scroll", () => nav.classList.toggle("solid", scr.scrollTop > 34), { passive: true });
     S.renderedTab = null;
   }
@@ -241,6 +250,7 @@ function renderMain() {
   const hero = $("[data-count]", scr);
   if (hero) countUp(hero, Number(hero.dataset.count));
   runRecurring();
+  if (!S.celebrated && store.loaded) { S.celebrated = true; setTimeout(celebrateMilestones, 1200); }
   if (S.quickLog) { const q = S.quickLog; S.quickLog = null; setTimeout(() => openAdd(null, q), 350); }
 }
 const tabBtn = (id, label) => `<button class="tab" data-act="tab:${id}"><span class="ico">${svg(id)}</span>${label}</button>`;
@@ -442,8 +452,8 @@ function homeHTML() {
       <div class="tile"><div class="k">📆 vs ${monthName(lmStart, false)}</div>${delta === null ? `<div class="v">—</div><div class="s">No data to compare</div>` : `<div class="v num ${delta > 0 ? "up" : "down"}">${delta > 0 ? "↑" : "↓"} ${Math.abs(delta)}%</div><div class="s">Same days last month</div>`}</div>
     </div>
     ${cats.length ? `<div class="section-h"><h3>Where it went</h3><button class="link" data-act="tab:stats">Insights</button></div>
-    <div class="hscroll">${cats.map((c) => `<div class="catcard" style="--c:${c.c}"><div class="e">${c.e}</div><div class="n">${c.name}</div><div class="a num">${fmtK(c.total)}</div><div class="p"><i style="width:${(c.total / spent) * 100}%"></i></div></div>`).join("")}</div>` : ""}
-    <div class="section-h"><h3>Recent</h3>${mine.length > 25 ? `<button class="link" data-act="see-all">See all</button>` : ""}</div>
+    <div class="hscroll">${cats.map((c) => `<div class="catcard tap" data-act="hdrill:${c.id}" style="--c:${c.c}"><div class="e">${c.e}</div><div class="n">${c.name}</div><div class="a num">${fmtK(c.total)}</div><div class="p"><i style="width:${(c.total / spent) * 100}%"></i></div></div>`).join("")}</div>` : ""}
+    <div class="section-h"><h3>Recent</h3><span class="sec-acts"><button class="icon-btn" data-act="search" aria-label="Search spends">🔍</button>${mine.length > 25 ? `<button class="link" data-act="see-all">See all</button>` : ""}</span></div>
     ${recent.length ? groupedList(recent, true) : `<div class="card"><div class="empty"><div class="art">🧾</div><h4>No spends yet</h4><p>Tap the <b>+</b> button to log your first one. It takes two taps.</p></div></div>`}
   `;
 }
@@ -456,16 +466,26 @@ function groupedList(list, editable) {
     groups[groups.length - 1].items.push(e);
   }
   return groups.map((g) => `<div class="group-h"><span>${dayLabel(g.k)}</span><span class="num">${fmt(sum(g.items))}</span></div>
-    <div class="list">${g.items.map((e) => itemHTML(e, editable)).join("")}</div>`).join("");
+    <div class="list">${g.items.map((e) => itemHTML(e, editable && canEdit(findExp(e.id) || e))).join("")}</div>`).join("");
 }
 function itemHTML(e, editable) {
   const c = catFor(e), m = merFor(e);
   const nItems = Array.isArray(e.items) ? e.items.length : 0;
   const rx = Object.values(e.reactions || {}).filter((r) => REACTS.includes(r));
+  const row = itemRow(e, editable, c, m, nItems, rx);
+  if (!editable) return row;
+  const canSplit = !e.isSplit && e.uid === me() && members().length > 1;
+  const nC = commentCount(e.id);
+  return `<div class="sw" data-sw="${esc(e.id)}" data-cansplit="${canSplit ? 1 : 0}">
+    ${canSplit ? `<div class="sw-left"><button data-swa="split" aria-label="Split">👥<span>Split</span></button></div>` : ""}
+    <div class="sw-right"><button data-swa="chat" aria-label="Comments">💬<span>${nC || "Chat"}</span></button><button data-swa="edit" aria-label="Edit">✏️<span>Edit</span></button><button data-swa="del" class="red" aria-label="Delete">🗑️<span>Delete</span></button></div>
+    ${row}</div>`;
+}
+function itemRow(e, editable, c, m, nItems, rx) {
   return `<button class="item" ${editable ? `data-act="edit:${esc(e.id)}"` : ""}>
     <div class="ic" style="--c:${c.c}">${c.e}</div>
     <div class="tx"><div class="t1">${esc(e.note) || (m ? esc(m.name) : c.name)}</div><div class="t2">${e.full ? `<span class="split-tag">👥 of ${fmt(e.full)}</span> · ` : ""}${e.tripId && tripById(e.tripId) ? `${esc(tripById(e.tripId).emoji)} · ` : ""}${m ? `${m.e} ${esc(m.name)} · ` : ""}${c.name} · ${timeOf(e.ts)}${nItems ? ` · ${nItems} item${nItems > 1 ? "s" : ""}` : ""}${e.hidden ? " · 🙈" : ""}${rx.length ? " · " + rx.join("") : ""}</div></div>
-    <div style="text-align:right"><div class="amt num">${fmt(e.amount)}</div>${e.pending ? '<div class="pend">syncing…</div>' : ""}</div>
+    <div style="text-align:right"><div class="amt num">${fmt(e.amount)}</div>${e.pending ? '<div class="pend">syncing…</div>' : commentCount(e.id) ? `<div class="pend">💬 ${commentCount(e.id)}</div>` : ""}</div>
   </button>`;
 }
 
@@ -547,7 +567,7 @@ function postShell(e, verbHTML, mine, chips) {
       ${e.note && c.id !== "private" ? `<div class="note">“${esc(e.note)}”</div>` : ""}
       ${Array.isArray(e.items) && e.items.length && c.id !== "private" ? `<div class="note">${basketLine(e.items)} · ${e.items.length} item${e.items.length > 1 ? "s" : ""}</div>` : ""}
       <div class="when">${rel(e.ts)}${e.tripId && tripById(e.tripId) ? ` · ${esc(tripById(e.tripId).emoji)} ${esc(tripById(e.tripId).name)}` : ""}</div>
-      ${chips || !mine ? `<div class="reacts">${chips}${mine ? "" : `<button class="rx add" data-act="picker:${esc(e.id)}" aria-label="React">${S.picker === e.id ? "✕" : "＋😀"}</button>`}</div>` : ""}
+      <div class="reacts">${chips}${mine ? "" : `<button class="rx add" data-act="picker:${esc(e.id)}" aria-label="React">${S.picker === e.id ? "✕" : "＋😀"}</button>`}<button class="rx add" data-act="comments:${esc(e.id)}" aria-label="Comments">💬${commentCount(e.id) ? `<small>${commentCount(e.id)}</small>` : ""}</button></div>
       ${S.picker === e.id ? `<div class="picker">${REACTS.map((r) => `<button data-act="react:${esc(e.id)}:${r}">${r}</button>`).join("")}</div>` : ""}
     </div>
   </div>`;
@@ -680,8 +700,9 @@ function openSettle(from, to, amount = 0, tripId = "") {
         if (!(a > 0) || st.from === st.to) return;
         if (st.from !== me() && st.to !== me()) return toast("🙅", "Only the two people involved can record this");
         closeSheet();
-        await store.add("settlements", { from: st.from, to: st.to, amount: a, ts: Date.now(), method: st.method, note: "", tripId });
-        toast("✅", `${nameOf(st.from)} paid ${st.to === me() ? "you" : nameOf(st.to)} ${fmt(a)}`);
+        const sid = await store.add("settlements", { from: st.from, to: st.to, amount: a, ts: Date.now(), method: st.method, note: "", tripId });
+        toast("✅", `${nameOf(st.from)} paid ${st.to === me() ? "you" : nameOf(st.to)} ${fmt(a)}`, { action: "Undo", onAction: () => { store.remove("settlements", sid); toast("↩️", "Payment removed"); } });
+        celebrateSettle(st.from, st.to);
       };
     };
     paint();
@@ -854,7 +875,7 @@ function statsHTML() {
   // donut
   const R = 60, C = 2 * Math.PI * R;
   let acc = 0;
-  const segs = cats.map((c) => { const len = (c.total / total) * C; const gap = cats.length > 1 ? Math.min(2, len / 3) : 0; const s = `<circle cx="75" cy="75" r="${R}" fill="none" stroke="${c.c}" stroke-width="22" stroke-dasharray="${Math.max(0, len - gap)} ${C}" stroke-dashoffset="${-acc}" />`; acc += len; return s; }).join("");
+  const segs = cats.map((c) => { const len = (c.total / total) * C; const gap = cats.length > 1 ? Math.min(2, len / 3) : 0; const s = `<circle cx="75" cy="75" r="${R}" fill="none" stroke="${c.c}" stroke-width="22" stroke-dasharray="${Math.max(0, len - gap)} ${C}" stroke-dashoffset="${-acc}" data-act="drill:cat:${c.id}" class="tap" />`; acc += len; return s; }).join("");
   // daily bars
   const byDay = Array(dim).fill(0);
   for (const e of list) byDay[new Date(e.ts).getDate() - 1] += e.amount;
@@ -886,6 +907,7 @@ function statsHTML() {
   const grpMax = Math.max(1, ...groups.map((g) => g.total));
   const topItems = Object.values(itemAgg).sort((x, y) => y.times - x.times || y.total - x.total).slice(0, 6);
   const watch = priceWatch(who);
+  S.drill = { who, list, label: monthName(a), a };
 
   return statsShell(ms, who, a, `
     <div class="card pad">
@@ -901,14 +923,14 @@ function statsHTML() {
     <div class="card pad"><div class="donut-wrap">
       <div class="donut"><svg viewBox="0 0 150 150" width="150" height="150" style="transform:rotate(-90deg)"><circle cx="75" cy="75" r="${R}" fill="none" stroke="var(--fill)" stroke-width="22"/>${segs}</svg>
         <div class="mid"><div><b>${cats[0].e}</b><small>${Math.round((cats[0].total / total) * 100)}% ${cats[0].name}</small></div></div></div>
-      <div class="legend">${cats.slice(0, 6).map((c) => `<div><i style="background:${c.c}"></i><span>${c.e} ${c.name}</span><b class="num">${fmtK(c.total)}</b></div>`).join("")}${cats.length > 6 ? `<div><i style="background:var(--fill2)"></i><span>+${cats.length - 6} more</span><b class="num">${fmtK(sum(cats.slice(6).map((c) => ({ amount: c.total }))))}</b></div>` : ""}</div>
+      <div class="legend">${cats.slice(0, 6).map((c) => `<div class="tap" data-act="drill:cat:${c.id}"><i style="background:${c.c}"></i><span>${c.e} ${c.name}</span><b class="num">${fmtK(c.total)}</b></div>`).join("")}${cats.length > 6 ? `<div><i style="background:var(--fill2)"></i><span>+${cats.length - 6} more</span><b class="num">${fmtK(sum(cats.slice(6).map((c) => ({ amount: c.total }))))}</b></div>` : ""}</div>
     </div></div>
     ${mers.length ? `<div class="section-h"><h3>By app</h3><span style="color:var(--sub);font-size:13px">${mers.length} app${mers.length > 1 ? "s" : ""}</span></div>
-    <div class="card pad"><div class="hbar">${mers.slice(0, 8).map((m) => `<div class="r"><span style="font-size:20px;text-align:center">${m.e}</span>
+    <div class="card pad"><div class="hbar">${mers.slice(0, 8).map((m) => `<div class="r tap" data-act="drill:app:${esc(m.id)}"><span style="font-size:20px;text-align:center">${m.e}</span>
       <div><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><b style="font-weight:600">${esc(m.name)}</b><span style="color:var(--sub)">${m.n}×</span></div><div class="track"><i style="width:${(m.total / merMax) * 100}%;background:${m.c}"></i></div></div>
       <span class="val num">${fmtK(m.total)}</span></div>`).join("")}</div></div>` : ""}
     ${groups.length ? `<div class="section-h"><h3>Grocery basket</h3><span style="color:var(--sub);font-size:13px" class="num">${fmtK(grpTotal)} itemised</span></div>
-    <div class="card pad"><div class="hbar">${groups.map((g) => `<div class="r"><span style="font-size:20px;text-align:center">${g.e}</span>
+    <div class="card pad"><div class="hbar">${groups.map((g) => `<div class="r tap" data-act="drill:grp:${g.id}"><span style="font-size:20px;text-align:center">${g.e}</span>
       <div><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><b style="font-weight:600">${g.name}</b><span style="color:var(--sub)">${Math.round((g.total / grpTotal) * 100)}%</span></div><div class="track"><i style="width:${(g.total / grpMax) * 100}%;background:${g.c}"></i></div></div>
       <span class="val num">${fmtK(Math.round(g.total))}</span></div>`).join("")}</div>
       ${topItems.length ? `<div class="group-h" style="margin:18px 0 8px">Bought most often</div>
@@ -920,12 +942,8 @@ function statsHTML() {
       <div class="s">bought ${r.times}×${r.every ? ` · about every ${r.every} days` : ""}${r.cheapest ? ` · cheapest on ${esc(r.cheapest)}` : ""}</div></div>
       <div><div class="v num">${fmt(r.last)}</div>${r.delta ? `<div class="d ${r.delta > 0 ? "up" : "down"}">${r.delta > 0 ? "↑" : "↓"} ${fmt(Math.abs(r.delta))}</div>` : `<div class="d" style="color:var(--sub)">same</div>`}</div></div>`).join("")}</div>`
     : watch.hasItems ? `<div class="section-h"><h3>Price watch</h3></div><div class="card pad" style="color:var(--sub);font-size:14px">📈 Price changes show up here once you've scanned the same item twice.</div>` : ""}
-    <div class="section-h"><h3>Day by day</h3></div>
-    <div class="card pad">
-      <div class="bars">${byDay.map((v, i) => `<div class="${v === 0 ? "zero" : ""} ${i === todayIdx ? "today" : ""}" style="height:${(v / mx) * 100}%"></div>`).join("")}
-        <div class="avg" style="bottom:${(avg / mx) * 100}%"><span class="num">avg ${fmtK(Math.round(avg))}</span></div></div>
-      <div class="axis"><span>1</span><span>${Math.round(dim / 3)}</span><span>${Math.round((2 * dim) / 3)}</span><span>${dim}</span></div>
-    </div>
+    <div class="section-h"><h3>Day by day</h3><span style="color:var(--sub);font-size:13px">${byDay.slice(0, isCur ? todayIdx + 1 : dim).filter((v) => v === 0).length} no-spend days 🌱</span></div>
+    <div class="card pad">${calendarHTML(a, byDay, mx, todayIdx, avg)}</div>
     <div class="section-h"><h3>Highlights</h3></div>
     <div class="tiles" style="margin-top:0">
       <div class="tile"><div class="k">💥 Biggest</div><div class="v num">${fmtK(biggest.amount)}</div><div class="s">${catFor(biggest).e} ${esc(catFor(biggest).id === "private" ? "Private" : biggest.note || catFor(biggest).name)}</div></div>
@@ -953,6 +971,48 @@ function priceWatch(who) {
     return { n: x.n, q: x.q, g: x.g, times: b.length, last: b[b.length - 1].p, delta: Math.round((b[b.length - 1].p - b[0].p) * 100) / 100, every: gaps.length ? Math.max(1, Math.round(gaps.reduce((a, c) => a + c, 0) / gaps.length)) : 0, cheapest: apps.length > 1 && apps[0][1] < apps[apps.length - 1][1] ? apps[0][0] : "" };
   }).sort((a, c) => Math.abs(c.delta) - Math.abs(a.delta) || c.times - a.times).slice(0, 8);
   return { rows, hasItems: orders.length > 0 };
+}
+
+function calendarHTML(a, byDay, mx, todayIdx, avg) {
+  const first = new Date(a), lead = (first.getDay() + 6) % 7;
+  const cells = [...Array(lead).fill(null), ...byDay.map((v, i) => ({ v, i }))];
+  return `<div class="cal-head">${["M", "T", "W", "T", "F", "S", "S"].map((d) => `<span>${d}</span>`).join("")}</div>
+    <div class="cal">${cells.map((c) => {
+      if (!c) return `<span class="cal-x"></span>`;
+      const future = todayIdx >= 0 && c.i > todayIdx;
+      const lvl = c.v === 0 ? 0 : Math.max(0.18, Math.min(1, c.v / mx));
+      const hot = c.v > avg * 1.8 && c.v > 0;
+      return `<button class="cal-d ${future ? "fut" : c.v === 0 ? "zero" : ""} ${c.i === todayIdx ? "today" : ""} ${hot ? "hot" : ""}" ${future ? "disabled" : `data-act="drill:day:${c.i}"`} style="--l:${lvl}"><b>${c.i + 1}</b>${c.v ? `<small class="num">${fmtK(Math.round(c.v)).replace("₹", "")}</small>` : future ? "" : "<small>🌱</small>"}</button>`;
+    }).join("")}</div>
+    <div class="cal-key"><span><i style="--l:0" class="zero"></i>no spend</span><span><i style="--l:.35"></i>light</span><span><i style="--l:1"></i>heavy</span><span>avg <b class="num">${fmtK(Math.round(avg))}</b>/day</span></div>`;
+}
+
+function openDrill(title, list, opts = {}) {
+  const total = sum(list);
+  openSheet(`${head(esc(title), "Done")}<div class="sh-body">
+    <div class="drill-top"><b class="num">${fmt(total)}</b><span>${list.length} spend${list.length === 1 ? "" : "s"}${opts.sub ? " · " + esc(opts.sub) : ""}</span></div>
+    ${opts.extra || ""}
+    ${list.length ? groupedList(list, true) : `<p class="foot">Nothing here.</p>`}
+  </div>`, (sh) => {
+    sh.querySelector('[data-sheet="cancel"]').onclick = closeSheet;
+    sh.addEventListener("click", (e) => routeInSheet(e));
+  });
+}
+function drill(type, val) {
+  const d = S.drill; if (!d) return;
+  const who = d.who, whoName = who === me() ? "" : ` · ${prof(who).name}`;
+  const editable = (e) => canEdit(findExp(e.id));
+  if (type === "cat") { const c = CAT[val] || PRIVATE; return openDrill(`${c.e} ${c.name}${whoName}`, d.list.filter((e) => catFor(e).id === val), { sub: d.label }); }
+  if (type === "app") { const m = MER[val]; return openDrill(`${m?.e || "🏷️"} ${m?.name || val}${whoName}`, d.list.filter((e) => merFor(e)?.id === val), { sub: d.label }); }
+  if (type === "day") { const t = d.a + Number(val) * DAY + 12 * 36e5; const dl = d.list.filter((e) => new Date(e.ts).getDate() === Number(val) + 1); if (!dl.length) return toast("🌱", `No spends on ${new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short" })} — nice`); return openDrill(new Date(t).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }) + whoName, d.list.filter((e) => new Date(e.ts).getDate() === Number(val) + 1)); }
+  if (type === "grp") {
+    const g = GRP[val] || GRP.other;
+    const orders = d.list.filter((e) => Array.isArray(e.items) && e.items.some((i) => (GRP[i.g] ? i.g : "other") === val));
+    const lines = orders.flatMap((e) => e.items.filter((i) => (GRP[i.g] ? i.g : "other") === val).map((i) => ({ ...i, ts: e.ts, m: MER[e.merchant]?.name || "" }))).sort((x, y) => y.ts - x.ts);
+    const extra = `<div class="card pad" style="margin-bottom:6px">${lines.map((i) => `<div class="price-row"><span style="font-size:18px">${g.e}</span><div style="min-width:0"><div class="n">${esc(i.n)} ${i.q ? `<small style="color:var(--sub);font-weight:400">${esc(i.q)}</small>` : ""}</div><div class="s">${new Date(i.ts).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}${i.m ? " · " + esc(i.m) : ""}</div></div><div class="v num">${fmt(i.p)}</div></div>`).join("")}</div><div class="group-h">Orders</div>`;
+    void editable;
+    return openDrill(`${g.e} ${g.name}${whoName}`, orders, { sub: d.label, extra });
+  }
 }
 
 function statsShell(ms, who, a, body) {
@@ -985,6 +1045,7 @@ function meHTML() {
       <button class="setrow" data-act="profile"><span class="ic" style="background:#34C759">🎯</span><span class="t">Monthly budget</span><span class="v num">${fmt(budgetOf(uid))}</span><span class="chev">›</span></button>
     </div>
     <div class="list" style="margin-top:20px">
+      <button class="setrow" data-act="categories"><span class="ic" style="background:#30B0C7">🏷️</span><span class="t">Categories</span><span class="v">${CATS.filter((c) => c.custom).length || ""}</span><span class="chev">›</span></button>
       <button class="setrow" data-act="recurring"><span class="ic" style="background:#5E5CE6">🔁</span><span class="t">Recurring bills</span><span class="v">${(store.recurring || []).filter((r) => r.active).length || ""}</span><span class="chev">›</span></button>
       <button class="setrow" data-act="shortcut"><span class="ic" style="background:#FF9500">⚡</span><span class="t">Siri & Action Button</span><span class="chev">›</span></button>
       <button class="setrow" data-act="scan"><span class="ic" style="background:linear-gradient(135deg,#6E5BFF,#FF5C8A)">✨</span><span class="t">Scan a screenshot</span><span class="chev">›</span></button>
@@ -1060,9 +1121,11 @@ function openAdd(existing, pre = {}) {
   const isOpening = existing?.source === "opening";
   const inner = `${head(existing ? (existing.isSplit ? "Edit split" : "Edit spend") : "New spend", "Cancel", existing ? "" : "✨ Scan")}
     <div class="sh-body">
+      ${!existing && !pre.amt && usualSpends().length ? `<div class="usual-h">Tap to log again</div><div class="hscroll usual" id="ad-usual">${usualSpends().map((u) => `<button type="button" class="uchip" data-u="${esc(u.id)}"><span>${esc(usualLabel(u))}</span><b class="num">${fmtK(u.amount)}</b></button>`).join("")}</div>` : ""}
       <div class="amount"><div class="v num" id="ad-amt"></div></div>
       <div class="hscroll mchips" id="ad-mer">${mOrder.map((id) => { const m = MER[id]; return `<button type="button" class="mchip" data-m="${m.id}" style="--c:${CAT[m.cat].c}"><span>${m.e}</span>${esc(m.name)}</button>`; }).join("")}</div>
-      <div class="cats" id="ad-cats">${CATS.map((c) => `<button type="button" class="cat" data-cat="${c.id}" style="--c:${c.c}"><span class="e">${c.e}</span>${c.name}</button>`).join("")}</div>
+      <div class="cats" id="ad-cats"></div>
+      <div id="ad-newcat"></div>
       <div class="fields">
         <div class="field"><span style="font-size:20px">📝</span><input id="ad-note" type="text" maxlength="60" placeholder="What was it? (optional)" value="${esc(st.note)}" enterkeyhint="done" /></div>
         <div class="field"><span style="font-size:20px">🗓️</span><span class="hint">When</span>
@@ -1078,6 +1141,7 @@ function openAdd(existing, pre = {}) {
       </div>
       <div id="ad-split" class="split-panel" hidden></div>
       <div class="keypad" id="ad-keys">${["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫"].map((k) => `<button type="button" class="key" data-k="${k}" aria-label="${k === "⌫" ? "Delete" : k}">${k}</button>`).join("")}</div>
+      ${existing ? `<button type="button" class="btn plain" id="ad-chat" style="margin-top:12px">💬 Comments${commentCount(existing.id) ? ` (${commentCount(existing.id)})` : ""}</button>` : ""}
       <div class="${existing ? "row-btns" : ""}" style="margin-top:12px">
         ${existing ? `<button class="btn danger" id="ad-del" aria-label="Delete">${svg("trash", 2)}</button>` : ""}
         <button class="btn primary" id="ad-save">${existing ? "Save changes" : "Add spend"}</button>
@@ -1100,6 +1164,8 @@ function openAdd(existing, pre = {}) {
       $("#ad-save", sh).disabled = !(Number(st.amt) > 0);
       if (sp.on) updateSplitNumbers();
     };
+    const renderCats = () => { $("#ad-cats", sh).innerHTML = CATS.map((c) => `<button type="button" class="cat" data-cat="${esc(c.id)}" style="--c:${c.c}"><span class="e">${esc(c.e)}</span>${esc(c.name)}</button>`).join("") + `<button type="button" class="cat cat-new" data-newcat="1" style="--c:#8E8E93"><span class="e">＋</span>New</button>`; };
+    renderCats();
     const paintCat = () => sh.querySelectorAll(".cat").forEach((b) => b.classList.toggle("on", b.dataset.cat === st.cat));
     const paintMer = () => sh.querySelectorAll(".mchip").forEach((b) => b.classList.toggle("on", b.dataset.m === st.merchant));
     paintMer();
@@ -1189,6 +1255,8 @@ function openAdd(existing, pre = {}) {
     });
     const sbtn = $("#ad-split-btn", sh);
     if (sbtn) sbtn.onclick = () => { sp.on = !sp.on; if (sp.on && !sp.members.length) sp.members = tripMembers(); paintSplit(); if (sp.on) setTimeout(() => panel.scrollIntoView({ behavior: "smooth", block: "start" }), 50); };
+    const usual = $("#ad-usual", sh);
+    if (usual) usual.onclick = (e) => { const b = e.target.closest("[data-u]"); if (!b) return; const u = store.expenses.find((x) => x.id === b.dataset.u); if (!u) return; closeSheet(); logAgain(u); };
     const tsel = $("#ad-trip", sh);
     if (tsel) tsel.onchange = () => { st.tripId = tsel.value; if (sp.on && !existing) { sp.members = tripMembers(); paintSplit(); } };
 
@@ -1207,7 +1275,11 @@ function openAdd(existing, pre = {}) {
       }
       st.amt = v; paintAmt();
     };
-    $("#ad-cats", sh).onclick = (e) => { const b = e.target.closest(".cat"); if (!b) return; st.cat = b.dataset.cat; paintCat(); };
+    $("#ad-cats", sh).onclick = (e) => {
+      const b = e.target.closest(".cat"); if (!b) return;
+      if (b.dataset.newcat) { const box = $("#ad-newcat", sh); box.innerHTML = newCatFormHTML(); bindNewCat(box, (id) => { box.innerHTML = ""; if (id) { st.cat = id; renderCats(); } paintCat(); }); $("#nc-name", box).focus(); return; }
+      st.cat = b.dataset.cat; paintCat();
+    };
     $("#ad-day", sh).onclick = (e) => { const b = e.target.closest(".pill[data-day]"); if (!b) return; st.day = Number(b.dataset.day); paintDay(); };
     $("#ad-date", sh).onchange = (e) => { if (!e.target.value) return; const [y, m, d] = e.target.value.split("-").map(Number); const t = new Date(y, m - 1, d).getTime(); if (t > Date.now()) return; st.day = t; paintDay(); };
     $("#ad-note", sh).onkeydown = (e) => { if (e.key === "Enter") e.target.blur(); };
@@ -1239,20 +1311,20 @@ function openAdd(existing, pre = {}) {
         data.recurringId = await store.add("recurring", { uid: me(), amount, cat: data.cat, merchant: data.merchant, note: data.note, day: Math.min(28, new Date(ts).getDate()), active: true, last: ymOf(ts) });
         data.source = "recurring";
       }
-      await store.addExpense(data);
+      const newId = await store.addExpense(data);
+      const undo = { action: "Undo", onAction: () => { store.deleteExpense(newId); if (data.recurringId) store.remove("recurring", data.recurringId); toast("↩️", "Removed"); } };
       const c = CAT[st.cat], budget = budgetOf(me());
       const after = before + (ts >= som(0) ? myShare : 0);
       if (data.isSplit) {
         const d = (data.paidBy[me()] || 0) - (data.shares[me()] || 0);
-        toast("👥", `Split ${fmt(amount)} · ${Math.abs(d) < 1 ? "you're square" : d > 0 ? `you're owed ${fmt(d)}` : `you owe ${fmt(-d)}`}`);
-      } else if (before <= budget && after > budget) toast("💥", "That one tipped you over budget");
-      else toast(st.merchant ? MER[st.merchant].e : c.e, `${fmt(amount)} on ${st.merchant ? MER[st.merchant].name : c.name.toLowerCase()}${data.recurringId ? " · repeats monthly 🔁" : ` · ${pick(["logged!", "noted ✓", "tracked", "got it"])}`}`);
+        toast("👥", `Split ${fmt(amount)} · ${Math.abs(d) < 1 ? "you're square" : d > 0 ? `you're owed ${fmt(d)}` : `you owe ${fmt(-d)}`}`, undo);
+      } else if (before <= budget && after > budget) toast("💥", "That one tipped you over budget", undo);
+      else toast(st.merchant ? MER[st.merchant].e : c.e, `${fmt(amount)} on ${st.merchant ? MER[st.merchant].name : c.name.toLowerCase()}${data.recurringId ? " · repeats monthly 🔁" : ""}`, undo);
     };
     const del = $("#ad-del", sh);
-    if (del) del.onclick = async () => {
-      if (!confirm(existing.isSplit ? "Delete this split for everyone? Balances will change." : "Delete this spend? This can't be undone.")) return;
-      closeSheet(); await store.deleteExpense(existing.id); toast("🗑️", "Deleted");
-    };
+    if (del) del.onclick = () => { closeSheet(); deleteWithUndo(existing); };
+    const chatBtn = $("#ad-chat", sh);
+    if (chatBtn) chatBtn.onclick = () => { closeSheet(); setTimeout(() => openComments(existing), 320); };
     sh.querySelector('[data-sheet="cancel"]').onclick = closeSheet;
     const scanBtn = sh.querySelector('[data-sheet="ok"]');
     if (!existing) scanBtn.onclick = () => { closeSheet(); pickScan(); };
@@ -1463,6 +1535,63 @@ function openShortcutHelp() {
   });
 }
 
+/* ---------------------------- Search ---------------------------- */
+function openSearch() {
+  const st = { q: "", scope: "me", period: "3m", cat: "", flag: "" };
+  openSheet(`${head("Search", "Done")}<div class="sh-body">
+    <div class="search-box"><span>🔍</span><input id="sr-q" type="search" placeholder="Biryani, Zepto, >2000, milk…" autocomplete="off" enterkeyhint="search" /></div>
+    <div class="seg" style="margin:10px 0 8px" id="sr-scope"><button class="on" data-s="me">Mine</button><button data-s="squad">Whole squad</button></div>
+    <div class="hscroll chips-row" id="sr-filters">
+      ${[["1m", "This month"], ["3m", "3 months"], ["all", "Everything"]].map(([k, l]) => `<button class="fchip ${k === "3m" ? "on" : ""}" data-p="${k}">${l}</button>`).join("")}
+      <span class="fsep"></span>
+      ${[["big", "Over ₹2,000"], ["split", "👥 Split"], ["items", "🧾 Has items"]].map(([k, l]) => `<button class="fchip" data-f="${k}">${l}</button>`).join("")}
+      <span class="fsep"></span>
+      ${CATS.map((c) => `<button class="fchip" data-c="${c.id}">${c.e} ${c.name}</button>`).join("")}
+    </div>
+    <div id="sr-res"></div>
+  </div>`, (sh) => {
+    sh.querySelector('[data-sheet="cancel"]').onclick = closeSheet;
+    const res = $("#sr-res", sh);
+    const run = () => {
+      const base = st.scope === "me" ? of(me()) : allExp().filter((e) => e.source !== "opening");
+      const since = st.period === "1m" ? som(0) : st.period === "3m" ? Date.now() - 92 * DAY : 0;
+      const toks = st.q.toLowerCase().split(/\s+/).filter(Boolean);
+      const list = base.filter((e) => {
+        if (e.ts < since) return false;
+        if (st.cat && catFor(e).id !== st.cat) return false;
+        if (st.flag === "big" && e.amount < 2000) return false;
+        if (st.flag === "split" && !(e.isSplit || e.full)) return false;
+        if (st.flag === "items" && !(Array.isArray(e.items) && e.items.length)) return false;
+        if (!toks.length) return true;
+        const c = catFor(e), m = merFor(e);
+        const hay = [e.note, m?.name, c.name, tripById(e.tripId)?.name, st.scope === "squad" ? prof(e.uid).name : "", ...(c.id !== "private" && Array.isArray(e.items) ? e.items.map((i) => i.n) : [])].join(" ").toLowerCase();
+        return toks.every((t) => {
+          const cmp = t.match(/^([<>])(\d+)$/);
+          if (cmp) return cmp[1] === ">" ? e.amount > Number(cmp[2]) : e.amount < Number(cmp[2]);
+          if (/^\d+$/.test(t)) return Math.abs(e.amount - Number(t)) < 1 || hay.includes(t);
+          return hay.includes(t);
+        });
+      });
+      res.innerHTML = `<div class="drill-top" style="padding-top:14px"><b class="num">${fmt(sum(list))}</b><span>${list.length} result${list.length === 1 ? "" : "s"}${st.period === "all" ? "" : st.period === "1m" ? " · this month" : " · last 3 months"}</span></div>
+        ${list.length ? groupedList(list.slice(0, 150), true) : `<div class="empty"><div class="art">🔎</div><h4>Nothing found</h4><p>Try another word, or widen the period.</p></div>`}
+        ${st.period !== "1m" ? `<p class="foot">Searches everything from the last 4 months, plus every split.</p>` : ""}`;
+    };
+    let tmr;
+    $("#sr-q", sh).addEventListener("input", (e) => { st.q = e.target.value; clearTimeout(tmr); tmr = setTimeout(run, 120); });
+    $("#sr-scope", sh).onclick = (e) => { const b = e.target.closest("[data-s]"); if (!b) return; st.scope = b.dataset.s; sh.querySelectorAll("#sr-scope button").forEach((x) => x.classList.toggle("on", x === b)); run(); };
+    $("#sr-filters", sh).onclick = (e) => {
+      const b = e.target.closest(".fchip"); if (!b) return;
+      if (b.dataset.p) { st.period = b.dataset.p; sh.querySelectorAll("[data-p]").forEach((x) => x.classList.toggle("on", x === b)); }
+      if (b.dataset.f) { st.flag = st.flag === b.dataset.f ? "" : b.dataset.f; sh.querySelectorAll("[data-f]").forEach((x) => x.classList.toggle("on", x.dataset.f === st.flag)); }
+      if (b.dataset.c) { st.cat = st.cat === b.dataset.c ? "" : b.dataset.c; sh.querySelectorAll("[data-c]").forEach((x) => x.classList.toggle("on", x.dataset.c === st.cat)); }
+      run();
+    };
+    sh.addEventListener("click", (e) => { if (e.target.closest("#sr-res")) routeInSheet(e); });
+    run();
+    setTimeout(() => $("#sr-q", sh)?.focus(), 400);
+  });
+}
+
 function openProfile() {
   const p = prof(me());
   openSheet(`${head("Profile", "Cancel", "Save")}<div class="sh-body">${profileFormHTML(p)}</div>`, (sh) => {
@@ -1524,14 +1653,265 @@ async function invite() {
 }
 
 /* ================================================================== */
+/* Swipe actions on rows (iOS style)                                   */
+/* ================================================================== */
+const SW_R = 192, SW_L = 84;
+let swipe = null, openSw = null;
+const commentCount = (id) => { const c = store?.commentsBy?.[id]; return c ? c.length : 0; };
+function closeSw(except) {
+  if (openSw && openSw !== except && openSw.isConnected) { const it = openSw.querySelector(":scope > .item"); if (it) it.style.transform = ""; openSw.classList.remove("open-l", "open-r"); }
+  if (openSw !== except) openSw = null;
+}
+document.addEventListener("touchstart", (e) => {
+  const sw = e.target.closest(".sw");
+  if (!sw) { closeSw(); return; }
+  if (e.target.closest("[data-swa]")) return;
+  closeSw(sw);
+  const item = sw.querySelector(":scope > .item");
+  const base = sw.classList.contains("open-l") ? -SW_R : sw.classList.contains("open-r") ? SW_L : 0;
+  swipe = { sw, item, x0: e.touches[0].clientX, y0: e.touches[0].clientY, base, dx: 0, mode: null };
+}, { passive: true });
+document.addEventListener("touchmove", (e) => {
+  if (!swipe) return;
+  const dx = e.touches[0].clientX - swipe.x0, dy = e.touches[0].clientY - swipe.y0;
+  if (!swipe.mode) {
+    if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.3) swipe.mode = "h";
+    else if (Math.abs(dy) > 10) { swipe = null; return; } else return;
+  }
+  const canL = swipe.sw.dataset.cansplit === "1";
+  const x = Math.max(-SW_R - 24, Math.min(canL ? SW_L + 24 : 0, swipe.base + dx));
+  swipe.dx = dx;
+  swipe.item.style.transition = "none";
+  swipe.item.style.transform = `translateX(${x}px)`;
+}, { passive: true });
+document.addEventListener("touchend", () => {
+  if (!swipe) return;
+  const s = swipe; swipe = null;
+  if (s.mode !== "h") return;
+  s.item.style.transition = "";
+  const x = s.base + s.dx;
+  s.sw.classList.remove("open-l", "open-r");
+  if (x < -SW_R / 3) { s.item.style.transform = `translateX(${-SW_R}px)`; s.sw.classList.add("open-l"); openSw = s.sw; }
+  else if (x > SW_L / 2 && s.sw.dataset.cansplit === "1") { s.item.style.transform = `translateX(${SW_L}px)`; s.sw.classList.add("open-r"); openSw = s.sw; }
+  else { s.item.style.transform = ""; openSw = null; }
+  s.sw.dataset.justSwiped = "1";
+  setTimeout(() => { delete s.sw.dataset.justSwiped; }, 350);
+});
+// Capture phase: swipe buttons act here; a tap on an open row just closes it
+document.addEventListener("click", (e) => {
+  const sw = e.target.closest(".sw");
+  const a = e.target.closest("[data-swa]");
+  if (a && sw) {
+    e.stopPropagation(); e.preventDefault();
+    const ex = findExp(sw.dataset.sw);
+    const inSheet = !!sw.closest("#sheet-root");
+    closeSw();
+    const go = (fn) => { if (inSheet) { closeSheet(); setTimeout(fn, 320); } else fn(); };
+    if (!ex) return;
+    if (a.dataset.swa === "del" && canEdit(ex)) { if (inSheet) closeSheet(); deleteWithUndo(ex); }
+    if (a.dataset.swa === "edit" && canEdit(ex)) go(() => openAdd(ex));
+    if (a.dataset.swa === "split") go(() => openAdd(ex, { split: true }));
+    if (a.dataset.swa === "chat") go(() => openComments(ex));
+    return;
+  }
+  if (sw && (sw.dataset.justSwiped || sw.classList.contains("open-l") || sw.classList.contains("open-r"))) { e.stopPropagation(); e.preventDefault(); closeSw(); return; }
+  if (openSw && !sw) closeSw();
+}, true);
+
+/* ================================================================== */
+/* Usual spends (one-tap repeats) and the long-press + menu            */
+/* ================================================================== */
+function usualSpends() {
+  const since = Date.now() - 90 * DAY;
+  const map = {};
+  for (const e of store.expenses) {
+    if (e.uid !== me() || e.isSplit || e.ts < since || e.source === "recurring" || pendingDel.has(e.id)) continue;
+    const k = `${e.cat}|${e.merchant || ""}|${String(e.note || "").toLowerCase().trim()}|${e.amount}`;
+    (map[k] ||= { e, n: 0, last: 0 }).n++;
+    map[k].last = Math.max(map[k].last, e.ts);
+  }
+  return Object.values(map).filter((x) => x.n >= 2).sort((a, b) => b.n + b.last / 1e13 - (a.n + a.last / 1e13)).slice(0, 8).map((x) => x.e);
+}
+const lastSpend = () => store.expenses.find((e) => e.uid === me() && !e.isSplit && !pendingDel.has(e.id));
+async function logAgain(e) {
+  const data = { amount: e.amount, cat: e.cat, merchant: e.merchant || "", note: e.note || "", ts: Date.now(), hidden: !!e.hidden, tripId: activeTrip()?.id || "" };
+  const id = await store.addExpense(data);
+  const c = CAT[e.cat] || CAT.other;
+  toast(MER[e.merchant]?.e || c.e, `${fmt(e.amount)} · ${e.note || MER[e.merchant]?.name || c.name} logged`, { action: "Undo", onAction: () => { store.deleteExpense(id); toast("↩️", "Removed"); } });
+}
+const usualLabel = (e) => { const m = MER[e.merchant], c = CAT[e.cat] || CAT.other; const name = e.note || m?.name || c.name; return `${m ? m.e : c.e} ${name.length > 16 ? name.slice(0, 15) + "…" : name}`; };
+
+function bindFab(fab) {
+  let timer = null, opened = false;
+  const start = () => { opened = false; clearTimeout(timer); timer = setTimeout(() => { opened = true; openFabMenu(); navigator.vibrate?.(15); }, 420); };
+  const cancel = () => clearTimeout(timer);
+  fab.addEventListener("pointerdown", start);
+  ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => fab.addEventListener(ev, cancel));
+  fab.addEventListener("contextmenu", (e) => e.preventDefault());
+  fab.addEventListener("click", (e) => { if (opened) { e.stopPropagation(); e.preventDefault(); opened = false; } }, true);
+}
+function openFabMenu() {
+  closeFabMenu();
+  const last = lastSpend(), today = isoDay(Date.now()), trip = activeTrip() || myTrips().find((t) => !t.archived && (!t.end || t.end >= today));
+  const wrap = document.createElement("div");
+  wrap.className = "fab-menu-wrap";
+  wrap.innerHTML = `<div class="fab-menu" role="menu">
+    <button data-fab="scan" role="menuitem"><span>✨</span>Scan a screenshot</button>
+    <button data-fab="split" role="menuitem"><span>👥</span>Split a spend</button>
+    ${last ? `<button data-fab="last" role="menuitem"><span>🔁</span>Again: ${esc(usualLabel(last).slice(2))} · ${fmt(last.amount)}</button>` : ""}
+    ${trip ? `<button data-fab="trip" role="menuitem"><span>${esc(trip.emoji)}</span>Add to ${esc(trip.name)}</button>` : ""}
+  </div>`;
+  document.body.appendChild(wrap);
+  requestAnimationFrame(() => wrap.classList.add("show"));
+  wrap.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-fab]");
+    if (b?.dataset.fab === "scan") pickScan(); // must stay inside the tap for iOS
+    closeFabMenu();
+    if (!b) return;
+    if (b.dataset.fab === "split") openAdd(null, { split: true });
+    if (b.dataset.fab === "last" && last) logAgain(last);
+    if (b.dataset.fab === "trip" && trip) openAdd(null, { tripId: trip.id });
+  });
+}
+function closeFabMenu() { document.querySelectorAll(".fab-menu-wrap").forEach((w) => w.remove()); }
+
+/* ================================================================== */
+/* Comments                                                            */
+/* ================================================================== */
+function openComments(e) {
+  if (!e) return;
+  const c = catFor(e), m = merFor(e);
+  const title = esc(e.note || m?.name || c.name);
+  const who = e.isSplit ? `${esc(nameOf(Object.keys(e.paidBy || {})[0] || e.uid))} paid ${fmt(e.amount)} · split ${Object.keys(e.shares || {}).length} ways` : `${esc(nameOf(e.uid))} · ${fmt(e.amount)}`;
+  openSheet(`${head("Comments", "Done")}<div class="sh-body chat-body">
+    <div class="chat-top"><div class="ic" style="--c:${c.c}">${m ? m.e : c.e}</div><div><b>${title}</b><div class="t2">${who} · ${rel(e.ts)}</div></div></div>
+    <div id="ch-list" class="chat-list"></div>
+    <form id="ch-form" class="chat-bar"><input id="ch-in" type="text" maxlength="300" placeholder="Say something…" autocomplete="off" enterkeyhint="send" /><button type="submit" aria-label="Send">↑</button></form>
+  </div>`, (sh) => {
+    sh.querySelector('[data-sheet="cancel"]').onclick = closeSheet;
+    const list = $("#ch-list", sh);
+    const paint = () => {
+      const cs = store.commentsBy?.[e.id] || [];
+      list.innerHTML = cs.length ? cs.map((x) => `<div class="bub ${x.uid === me() ? "mine" : ""}">${x.uid === me() ? "" : avatar(x.uid, "sm")}<div><div class="bub-t">${esc(x.text)}</div><div class="bub-m">${x.uid === me() ? "" : esc(prof(x.uid).name) + " · "}${rel(x.ts)}${x.uid === me() ? ` · <button class="bub-del" data-del="${esc(x.id)}">delete</button>` : ""}</div></div></div>`).join("")
+        : `<div class="empty" style="padding:20px"><div class="art" style="font-size:40px">💬</div><p>No comments yet. Start the roast.</p></div>`;
+      list.scrollTop = list.scrollHeight;
+    };
+    paint();
+    const off = store.on(() => { if (!sh.isConnected) { off(); return; } paint(); });
+    list.addEventListener("click", async (ev) => { const b = ev.target.closest("[data-del]"); if (!b) return; await store.remove("comments", b.dataset.del); });
+    $("#ch-form", sh).onsubmit = async (ev) => {
+      ev.preventDefault();
+      const inp = $("#ch-in", sh), text = inp.value.trim();
+      if (!text) return;
+      inp.value = "";
+      await store.add("comments", { eid: e.id, uid: me(), text, ts: Date.now() });
+    };
+  });
+}
+
+/* ================================================================== */
+/* Celebrations                                                        */
+/* ================================================================== */
+function confetti(amount = 140) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const cv = document.createElement("canvas");
+  cv.className = "confetti";
+  const W = (cv.width = innerWidth * devicePixelRatio), H = (cv.height = innerHeight * devicePixelRatio);
+  document.body.appendChild(cv);
+  const ctx = cv.getContext("2d");
+  const cols = ["#7C4DFF", "#FF5C8A", "#FFD60A", "#34C759", "#0A84FF", "#FF9500"];
+  const ps = [...Array(amount)].map(() => ({ x: W / 2 + (Math.random() - 0.5) * W * 0.3, y: H * 0.35, vx: (Math.random() - 0.5) * 26 * devicePixelRatio, vy: (-Math.random() * 22 - 8) * devicePixelRatio, r: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.4, w: (6 + Math.random() * 6) * devicePixelRatio, h: (8 + Math.random() * 10) * devicePixelRatio, c: cols[(Math.random() * cols.length) | 0] }));
+  const t0 = performance.now();
+  const step = (t) => {
+    const k = (t - t0) / 1800;
+    ctx.clearRect(0, 0, W, H);
+    for (const p of ps) { p.vy += 0.9 * devicePixelRatio; p.vx *= 0.985; p.x += p.vx; p.y += p.vy; p.r += p.vr; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.globalAlpha = Math.max(0, 1 - k); ctx.fillStyle = p.c; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore(); }
+    if (k < 1) requestAnimationFrame(step); else cv.remove();
+  };
+  requestAnimationFrame(step);
+}
+function celebrateSettle(from, to) {
+  const other = from === me() ? to : to === me() ? from : null;
+  confetti(other ? 160 : 90);
+  if (!other) return;
+  setTimeout(() => {
+    const v = between(pairwise(store.splitExpenses || [], store.settlements || []), me(), other);
+    if (Math.abs(v) < 1) toast("🎉", `All square with ${prof(other).name}!`);
+  }, 900);
+}
+function celebrateMilestones() {
+  const flag = (k) => { try { if (localStorage.getItem(k)) return false; localStorage.setItem(k, "1"); return true; } catch { return false; } };
+  const lm = som(-1), lmEnd = som(0);
+  const lastMonth = inRange(of(me()), lm, lmEnd);
+  if (lastMonth.length >= 5 && sum(lastMonth) <= budgetOf(me()) && flag(`kh-cel-${ymOf(lm)}`)) {
+    setTimeout(() => { confetti(); toast("🏆", `You finished ${monthName(lm)} under budget!`); }, 900);
+    return;
+  }
+  const sk = streak(me());
+  for (const n of [7, 30, 100]) if (sk >= n && flag(`kh-streak-${n}-${ymOf(Date.now())}`)) { setTimeout(() => { confetti(100); toast("🔥", `${n}-day logging streak!`); }, 900); return; }
+}
+
+/* ================================================================== */
+/* Custom categories (shared with the squad)                           */
+/* ================================================================== */
+const BUILTIN_CATS = CATS.map((c) => c.id);
+function applyCustomCats() {
+  for (let i = CATS.length - 1; i >= 0; i--) if (CATS[i].custom) { delete CAT[CATS[i].id]; CATS.splice(i, 1); }
+  for (const c of store.categories || []) {
+    if (!c.id || BUILTIN_CATS.includes(c.id)) continue;
+    const cat = { id: c.id, name: c.name || "Custom", e: c.e || "🏷️", c: safeColor(c.c), custom: true, createdBy: c.createdBy };
+    CATS.push(cat); CAT[cat.id] = cat;
+  }
+}
+const CAT_EMOJI = ["🐶", "🍲", "🎓", "💄", "🏋️", "🧒", "🎁", "🛠️", "🏠", "📚", "🎮", "🌿", "💸", "🍺", "🚬", "🙏"];
+function newCatFormHTML() {
+  return `<div class="newcat" id="nc">
+    <div class="nc-row"><input id="nc-e" class="nc-emoji" maxlength="4" value="🐶" aria-label="Emoji" /><input id="nc-name" type="text" maxlength="20" placeholder="Category name, e.g. Pet" /></div>
+    <div class="nc-emojis">${CAT_EMOJI.map((e) => `<button type="button" data-ne="${e}">${e}</button>`).join("")}</div>
+    <div class="swatches" id="nc-col">${COLORS.map((c, i) => `<button type="button" aria-label="colour" data-nc="${c}" class="${i === 2 ? "on" : ""}" style="--c:${c}"></button>`).join("")}</div>
+    <div class="row-btns" style="grid-template-columns:1fr 1fr"><button type="button" class="btn plain" id="nc-cancel">Cancel</button><button type="button" class="btn primary" id="nc-save">Add category</button></div>
+  </div>`;
+}
+function bindNewCat(root, onDone) {
+  let col = COLORS[2];
+  root.querySelectorAll("[data-ne]").forEach((b) => (b.onclick = () => { $("#nc-e", root).value = b.dataset.ne; }));
+  $("#nc-col", root).onclick = (e) => { const b = e.target.closest("[data-nc]"); if (!b) return; col = b.dataset.nc; root.querySelectorAll("[data-nc]").forEach((x) => x.classList.toggle("on", x === b)); };
+  $("#nc-cancel", root).onclick = () => onDone(null);
+  $("#nc-save", root).onclick = async () => {
+    const name = $("#nc-name", root).value.trim(), e = $("#nc-e", root).value.trim() || "🏷️";
+    if (!name) return toast("✏️", "Name the category");
+    if (CATS.some((c) => c.name.toLowerCase() === name.toLowerCase())) return toast("🤔", "That category already exists");
+    const id = await store.add("categories", { name, e, c: col });
+    const cat = { id, name, e, c: col, custom: true, createdBy: me() };
+    if (!CAT[id]) { CATS.push(cat); CAT[id] = cat; }
+    toast(e, `${name} added for the whole squad`);
+    onDone(id);
+  };
+}
+function openCategories() {
+  const paint = (sh) => {
+    const mine = CATS.filter((c) => c.custom);
+    $("#cat-body", sh).innerHTML = `<p class="scan-lead">Custom categories are shared with the whole squad and work everywhere: adding, scanning, insights and search.</p>
+      ${mine.length ? `<div class="list">${mine.map((c) => `<div class="recur-row"><div style="width:38px;height:38px;border-radius:11px;display:grid;place-items:center;font-size:20px;background:color-mix(in srgb,${c.c} 18%,transparent)">${esc(c.e)}</div><div class="tx"><div class="t1">${esc(c.name)}</div><div class="t2">added by ${esc(nameOf(c.createdBy))}</div></div>${c.createdBy === me() ? `<button class="x" data-del="${esc(c.id)}" aria-label="Delete">✕</button>` : ""}</div>`).join("")}</div>` : ""}
+      <div id="cat-new" style="margin-top:14px"><button class="btn primary" id="cat-add">＋ New category</button></div>`;
+    sh.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => { if (!confirm("Delete this category? Spends in it will show as Other.")) return; await store.remove("categories", b.dataset.del); setTimeout(() => { applyCustomCats(); paint(sh); }, 80); }));
+    $("#cat-add", sh).onclick = () => { const box = $("#cat-new", sh); box.innerHTML = newCatFormHTML(); bindNewCat(box, () => { applyCustomCats(); paint(sh); }); };
+  };
+  openSheet(`${head("Categories", "Done")}<div class="sh-body" id="cat-body"></div>`, (sh) => { sh.querySelector('[data-sheet="cancel"]').onclick = closeSheet; paint(sh); });
+}
+
+/* ================================================================== */
 /* Toast                                                               */
 /* ================================================================== */
 let toastTimer;
-function toast(emoji, text) {
+function toast(emoji, text, opt = {}) {
   const root = $("#toast-root");
-  root.innerHTML = `<div class="toast"><span class="e">${esc(emoji)}</span><span>${esc(text)}</span></div>`;
+  root.innerHTML = `<div class="toast"><span class="e">${esc(emoji)}</span><span>${esc(text)}</span>${opt.action ? `<button class="toast-act">${esc(opt.action)}</button>` : ""}</div>`;
+  const t = $(".toast", root);
+  const hide = () => { if (t.isConnected) { t.classList.add("out"); setTimeout(() => t.remove(), 300); } };
+  if (opt.action) $(".toast-act", t).onclick = () => { clearTimeout(toastTimer); hide(); opt.onAction?.(); };
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { const t = $(".toast", root); if (t) { t.classList.add("out"); setTimeout(() => t.remove(), 300); } }, 2300);
+  toastTimer = setTimeout(hide, opt.ms || (opt.action ? 5000 : 2300));
 }
 
 /* ================================================================== */
@@ -1558,6 +1938,11 @@ document.addEventListener("click", async (ev) => {
     }
     case "range": S.squadRange = a1; render(); break;
     case "sseg": S.squadSeg = a1; S.renderedTab = null; render(); break;
+    case "drill": drill(a1, a2); break;
+    case "comments": openComments(findExp(a1) || store.expenses.find((x) => x.id === a1)); break;
+    case "categories": openCategories(); break;
+    case "hdrill": { const list = inRange(of(me()), som(0), som(1)); S.drill = { who: me(), list, label: monthName(som(0)), a: som(0) }; drill("cat", a1); break; }
+    case "search": openSearch(); break;
     case "person": openPerson(a1); break;
     case "settle": openSettle(a1, a2, Number(el.dataset.act.split(":")[3])); break;
     case "settle-any": openSettle(); break;
@@ -1580,7 +1965,7 @@ document.addEventListener("click", async (ev) => {
     case "invite": invite(); break;
     case "dismiss-install": localStorage.setItem("kh-install-x", "1"); render(); break;
     case "signout": if (store.mode === "demo" || confirm("Sign out of Kharcha?")) { S.tab = "home"; S.heroShown = 0; await store.signOut(); } break;
-    case "demo-reset": localStorage.removeItem("kharcha-demo-v3"); location.reload(); break;
+    case "demo-reset": localStorage.removeItem("kharcha-demo-v4"); location.reload(); break;
     case "demo-in": await store.signIn(); break;
     case "auth-mode": S.authMode = a1; S.authErr = ""; $app.dataset.view = ""; render(); break;
     case "forgot": {
