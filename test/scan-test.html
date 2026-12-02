@@ -1,8 +1,8 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><title>scan test</title></head><body>
 <pre id="out">running…</pre>
 <script type="module">
-import { createStore } from "../store.js";
-import { scanPrompt, parseScan, shrink } from "../scan.js";
+import { createStore } from "../store.js?v=5";
+import { scanPrompt, parseScan, shrink } from "../scan.js?v=5";
 const out = document.getElementById("out");
 const log = (o) => { window.__res = o; out.textContent = JSON.stringify(o, null, 2); };
 (async () => {
