@@ -16,7 +16,7 @@ A phone-first expense tracker for a small squad of friends. Log a spend in two t
 
 **Apps and brands:** 32 Indian apps and brands as quick picks (Zomato, Swiggy, Zepto, Blinkit, Instamart, BigBasket, Amazon, Flipkart, Myntra, BookMyShow, Uber, Rapido, IRCTC and more). Picking one sets the category.
 
-**Scan a screenshot:** tap **✨ Scan** in the add sheet (or Me → Scan a screenshot), then pick screenshots of GPay, Zomato, Zepto, Amazon or other order and payment screens. Gemini (free tier, through Firebase AI Logic, model `gemini-3.8-flash`) reads the date, amount, app, category and grocery line items. They appear as editable receipt cards: fix anything, untick likely duplicates, then add. Insights then shows **By app** and a **Grocery basket**.
+**Scan a screenshot:** tap **✨ Scan** in the add sheet (or Me → Scan a screenshot), then pick screenshots of GPay, Zomato, Zepto, Amazon or other order and payment screens. Gemini (free tier, through Firebase AI Logic: `gemini-3.5-flash-lite`, falling back to `gemini-3.8-flash`) reads the date, amount, app, category and grocery line items. They appear as editable receipt cards: fix anything, untick likely duplicates, then add. Insights then shows **By app** and a **Grocery basket**.
 
 Marking a spend "Hide details from squad" hides its note and category in the feed. The amount still counts in your totals.
 
