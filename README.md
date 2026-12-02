@@ -14,6 +14,10 @@ A phone-first expense tracker for a small squad of friends. Log a spend in two t
 | Insights | Category donut, day-by-day bars, month-over-month change and highlights, for you or any friend |
 | Me | Profile emoji and colour, budget, CSV export, invite link |
 
+**Apps and brands:** 32 Indian apps and brands as quick picks (Zomato, Swiggy, Zepto, Blinkit, Instamart, BigBasket, Amazon, Flipkart, Myntra, BookMyShow, Uber, Rapido, IRCTC and more). Picking one sets the category.
+
+**Scan with Claude:** the [Kharcha Scanner](https://claude.ai/artifact/5PnpLhjAbMYgw7EYdALZkD) is a Claude-hosted page that reads screenshots of GPay, Zomato, Zepto and other order or payment screens, using the viewer's own Claude plan with no API key. It pulls out the date, amount, app, category and grocery line items (vegetables, fruits, dairy and so on). The result comes back to Kharcha by *Copy for Kharcha* → *Paste result*, or by a `#import=` link. Kharcha shows a review screen and flags likely duplicates before anything is saved. Insights then shows **By app** and a **Grocery basket**.
+
 Marking a spend "Hide details from squad" hides its note and category in the feed. The amount still counts in your totals.
 
 ## How it works

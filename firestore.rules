@@ -24,7 +24,9 @@ service cloud.firestore {
         return d.amount is number && d.amount > 0 && d.amount < 10000000
           && d.cat is string && d.cat.size() <= 20
           && d.note is string && d.note.size() <= 80
-          && d.ts is number && d.ts < request.time.toMillis() + 86400000;
+          && d.ts is number && d.ts < request.time.toMillis() + 86400000
+          && (!("merchant" in d) || (d.merchant is string && d.merchant.size() <= 30))
+          && (!("items" in d) || (d.items is list && d.items.size() <= 80));
       }
       allow read: if inSquad();
       allow create: if inSquad()

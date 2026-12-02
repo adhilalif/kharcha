@@ -131,19 +131,31 @@ class FirebaseStore extends Emitter {
 }
 
 function clean(e) {
-  return {
+  const out = {
     amount: Math.round(Number(e.amount) * 100) / 100,
-    cat: String(e.cat || "other"),
+    cat: String(e.cat || "other").slice(0, 20),
+    merchant: String(e.merchant || "").slice(0, 30),
     note: String(e.note || "").slice(0, 80),
     ts: Number(e.ts),
     hidden: !!e.hidden,
   };
+  // Line items (from the screenshot scanner) — only written when provided, so edits keep them
+  if (Array.isArray(e.items)) {
+    out.items = e.items.slice(0, 80).map((i) => ({
+      n: String(i.n ?? i.name ?? "").slice(0, 60),
+      q: String(i.q ?? i.qty ?? "").slice(0, 20),
+      p: Math.round((Number(i.p ?? i.price) || 0) * 100) / 100,
+      g: String(i.g ?? i.group ?? "other").slice(0, 20),
+    })).filter((i) => i.n);
+  }
+  if (e.source) out.source = String(e.source).slice(0, 10);
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
 /* Demo (local only)                                                   */
 /* ------------------------------------------------------------------ */
-const DEMO_KEY = "kharcha-demo-v1";
+const DEMO_KEY = "kharcha-demo-v2";
 
 class DemoStore extends Emitter {
   constructor() {
@@ -214,6 +226,8 @@ function seed() {
   const now = Date.now();
   const expenses = [];
   const R = ["👀", "😱", "🔥", "👏", "🤡"];
+  const mers = { food: ["zomato", "swiggy", "zomato", ""], groceries: ["zepto", "blinkit", "instamart", "bigbasket", "dmart"], transport: ["uber", "rapido", "ola", "petrol"], shopping: ["amazon", "flipkart", "myntra", "nykaa", "ajio"], bills: ["jio", "airtel", "electricity"], fun: ["bookmyshow", "district", "netflix", "spotify"], coffee: ["starbucks", "thirdwave", ""], health: ["pharmeasy", "apollo"], travel: ["irctc", "makemytrip", "indigo"], other: [""] };
+  const basket = [["Tomato", "500 g", "vegetables", 30], ["Onion", "1 kg", "vegetables", 40], ["Potato", "1 kg", "vegetables", 35], ["Coriander", "1 bunch", "vegetables", 15], ["Banana", "6 pcs", "fruits", 50], ["Apple", "4 pcs", "fruits", 140], ["Amul Taaza Milk", "1 L", "dairy", 68], ["Curd", "400 g", "dairy", 45], ["Paneer", "200 g", "dairy", 90], ["Eggs", "12 pcs", "meat", 90], ["Chicken curry cut", "500 g", "meat", 180], ["Aashirvaad Atta", "5 kg", "staples", 260], ["Toor dal", "1 kg", "staples", 160], ["Brown bread", "1 pack", "bakery", 50], ["Lay's", "2 x 52 g", "snacks", 40], ["Dark chocolate", "1 bar", "snacks", 110], ["Coke Zero", "750 ml", "beverages", 45], ["Surf Excel", "1 kg", "household", 140], ["Dishwash gel", "500 ml", "household", 110], ["Toothpaste", "150 g", "personal", 95]];
   let n = 0;
   for (const uid of ["me", "f1", "f2"]) {
     const intensity = uid === "f2" ? 2.2 : uid === "f1" ? 1.4 : 1.7;
@@ -225,7 +239,13 @@ function seed() {
         const ts = now - day * 864e5 - Math.floor(Math.random() * 10 * 36e5) - (day === 0 ? 0 : 0);
         const reactions = {};
         if (Math.random() < 0.25) for (const r of ["me", "f1", "f2"]) if (r !== uid && Math.random() < 0.6) reactions[r] = R[Math.floor(Math.random() * R.length)];
-        expenses.push({ id: "s" + n++, uid, cat, amount: Math.round((lo + Math.random() * (hi - lo)) / 10) * 10, note: notes[cat][Math.floor(Math.random() * notes[cat].length)], ts: Math.min(ts, now - 60000 * (n % 50)), reactions, hidden: Math.random() < 0.04 });
+        const merchant = mers[cat][Math.floor(Math.random() * mers[cat].length)];
+        let amount = Math.round((lo + Math.random() * (hi - lo)) / 10) * 10, items;
+        if (cat === "groceries" && Math.random() < 0.7) {
+          items = [...basket].sort(() => Math.random() - 0.5).slice(0, 3 + Math.floor(Math.random() * 6)).map(([n, q, g, p]) => ({ n, q, g, p }));
+          amount = items.reduce((a, i) => a + i.p, 0);
+        }
+        expenses.push({ id: "s" + n++, uid, cat, merchant, amount, items, note: items ? "" : notes[cat][Math.floor(Math.random() * notes[cat].length)], ts: Math.min(ts, now - 60000 * (n % 50)), reactions, hidden: Math.random() < 0.04 });
       }
     }
   }

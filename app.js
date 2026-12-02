@@ -17,6 +17,59 @@ const CATS = [
 ];
 const CAT = Object.fromEntries(CATS.map((c) => [c.id, c]));
 const PRIVATE = { id: "private", name: "Private", e: "🙈", c: "#8E8E93" };
+// Apps & brands Indians spend on most. Picking one sets the category.
+const MERCHANTS = [
+  { id: "zomato", name: "Zomato", e: "🍕", cat: "food" },
+  { id: "swiggy", name: "Swiggy", e: "🛵", cat: "food" },
+  { id: "zepto", name: "Zepto", e: "⚡", cat: "groceries" },
+  { id: "blinkit", name: "Blinkit", e: "🟡", cat: "groceries" },
+  { id: "instamart", name: "Instamart", e: "🥬", cat: "groceries" },
+  { id: "bigbasket", name: "BigBasket", e: "🧺", cat: "groceries" },
+  { id: "dmart", name: "DMart", e: "🏬", cat: "groceries" },
+  { id: "amazon", name: "Amazon", e: "📦", cat: "shopping" },
+  { id: "flipkart", name: "Flipkart", e: "🛍️", cat: "shopping" },
+  { id: "myntra", name: "Myntra", e: "👗", cat: "shopping" },
+  { id: "ajio", name: "Ajio", e: "👟", cat: "shopping" },
+  { id: "nykaa", name: "Nykaa", e: "💄", cat: "shopping" },
+  { id: "meesho", name: "Meesho", e: "🧵", cat: "shopping" },
+  { id: "bookmyshow", name: "BookMyShow", e: "🎟️", cat: "fun" },
+  { id: "district", name: "District", e: "🎤", cat: "fun" },
+  { id: "netflix", name: "Netflix", e: "📺", cat: "fun" },
+  { id: "hotstar", name: "JioHotstar", e: "🏏", cat: "fun" },
+  { id: "spotify", name: "Spotify", e: "🎧", cat: "fun" },
+  { id: "uber", name: "Uber", e: "🚗", cat: "transport" },
+  { id: "ola", name: "Ola", e: "🚖", cat: "transport" },
+  { id: "rapido", name: "Rapido", e: "🏍️", cat: "transport" },
+  { id: "petrol", name: "Fuel", e: "⛽", cat: "transport" },
+  { id: "irctc", name: "IRCTC", e: "🚆", cat: "travel" },
+  { id: "makemytrip", name: "MakeMyTrip", e: "🧳", cat: "travel" },
+  { id: "indigo", name: "IndiGo", e: "✈️", cat: "travel" },
+  { id: "starbucks", name: "Starbucks", e: "☕", cat: "coffee" },
+  { id: "thirdwave", name: "Third Wave", e: "🫘", cat: "coffee" },
+  { id: "pharmeasy", name: "PharmEasy", e: "💊", cat: "health" },
+  { id: "apollo", name: "Apollo", e: "🏥", cat: "health" },
+  { id: "jio", name: "Jio", e: "📶", cat: "bills" },
+  { id: "airtel", name: "Airtel", e: "📡", cat: "bills" },
+  { id: "electricity", name: "Electricity", e: "⚡", cat: "bills" },
+];
+const MER = Object.fromEntries(MERCHANTS.map((m) => [m.id, m]));
+// Grocery item groups for basket analytics
+const GROUPS = [
+  { id: "vegetables", name: "Vegetables", e: "🥦", c: "#34C759" },
+  { id: "fruits", name: "Fruits", e: "🍎", c: "#FF3B30" },
+  { id: "dairy", name: "Milk & dairy", e: "🥛", c: "#0A84FF" },
+  { id: "meat", name: "Meat, fish & eggs", e: "🍗", c: "#FF6B3D" },
+  { id: "staples", name: "Staples", e: "🌾", c: "#C7A15A" },
+  { id: "bakery", name: "Bread & bakery", e: "🍞", c: "#D4A373" },
+  { id: "snacks", name: "Snacks & sweets", e: "🍫", c: "#AF52DE" },
+  { id: "beverages", name: "Drinks", e: "🧃", c: "#FF9500" },
+  { id: "household", name: "Home & cleaning", e: "🧼", c: "#30B0C7" },
+  { id: "personal", name: "Personal care", e: "🧴", c: "#FF2D78" },
+  { id: "baby", name: "Baby & pets", e: "🍼", c: "#5E5CE6" },
+  { id: "other", name: "Other items", e: "🧺", c: "#8E8E93" },
+];
+const GRP = Object.fromEntries(GROUPS.map((g) => [g.id, g]));
+const SCANNER_URL = "https://claude.ai/artifact/5PnpLhjAbMYgw7EYdALZkD";
 const REACTS = ["👀", "😱", "🔥", "👏", "🤡"];
 const AVATARS = ["🦊", "🐼", "🦄", "🐯", "🦁", "🐸", "🐵", "🐨", "🐙", "🐳", "🐧", "🦉", "🐻", "🐶", "🐱", "🐲", "👽", "🤖"];
 const COLORS = ["#7C4DFF", "#FF2D78", "#FF9500", "#34C759", "#0A84FF", "#30B0C7", "#AF52DE"];
@@ -87,6 +140,14 @@ const S = {
   lastCat: localStorage.getItem("kh-lastcat") || "food",
 };
 let store;
+// A scan result can arrive as #import=<code> (the scanner's "Open in Kharcha" link)
+function grabImport() {
+  if (!location.hash.startsWith("#import=")) return;
+  S.pendingImport = location.hash.slice(8);
+  history.replaceState(null, "", location.pathname + location.search);
+}
+grabImport();
+addEventListener("hashchange", () => { grabImport(); if (S.pendingImport && $app.dataset.view === "main") render(); });
 const $app = document.getElementById("app");
 
 /* ================================================================== */
@@ -99,6 +160,7 @@ const members = () => Object.values(store.profiles).sort((a, b) => (a.uid === me
 const inRange = (list, a, b) => list.filter((e) => e.ts >= a && e.ts < b);
 const of = (uid) => store.expenses.filter((e) => e.uid === uid);
 const catFor = (e, viewer = me()) => (e.hidden && e.uid !== viewer ? PRIVATE : CAT[e.cat] || CAT.other);
+const merFor = (e, viewer = me()) => (e.hidden && e.uid !== viewer ? null : e.merchant ? MER[e.merchant] || { id: e.merchant, name: String(e.merchant), e: "🏷️" } : null);
 const budgetOf = (uid) => Math.max(1, Number(prof(uid).budget) || 20000);
 
 function byCat(list, viewer) {
@@ -203,6 +265,7 @@ function renderMain() {
   S.renderedTab = S.tab;
   const hero = $("[data-count]", scr);
   if (hero) countUp(hero, Number(hero.dataset.count));
+  if (S.pendingImport) { const code = S.pendingImport; S.pendingImport = null; setTimeout(() => importCode(code), 400); }
 }
 const tabBtn = (id, label) => `<button class="tab" data-act="tab:${id}"><span class="ico">${svg(id)}</span>${label}</button>`;
 
@@ -413,11 +476,12 @@ function groupedList(list, editable) {
     <div class="list">${g.items.map((e) => itemHTML(e, editable)).join("")}</div>`).join("");
 }
 function itemHTML(e, editable) {
-  const c = catFor(e);
+  const c = catFor(e), m = merFor(e);
+  const nItems = Array.isArray(e.items) ? e.items.length : 0;
   const rx = Object.values(e.reactions || {}).filter((r) => REACTS.includes(r));
   return `<button class="item" ${editable ? `data-act="edit:${esc(e.id)}"` : ""}>
     <div class="ic" style="--c:${c.c}">${c.e}</div>
-    <div class="tx"><div class="t1">${esc(e.note) || c.name}</div><div class="t2">${c.name} · ${timeOf(e.ts)}${e.hidden ? " · 🙈 private" : ""}${rx.length ? " · " + rx.join("") : ""}</div></div>
+    <div class="tx"><div class="t1">${esc(e.note) || (m ? esc(m.name) : c.name)}</div><div class="t2">${m ? `${m.e} ${esc(m.name)} · ` : ""}${c.name} · ${timeOf(e.ts)}${nItems ? ` · ${nItems} item${nItems > 1 ? "s" : ""}` : ""}${e.hidden ? " · 🙈" : ""}${rx.length ? " · " + rx.join("") : ""}</div></div>
     <div style="text-align:right"><div class="amt num">${fmt(e.amount)}</div>${e.pending ? '<div class="pend">syncing…</div>' : ""}</div>
   </button>`;
 }
@@ -469,6 +533,11 @@ function squadHTML() {
   `;
 }
 
+function basketLine(items) {
+  const g = {};
+  for (const i of items) { const k = GRP[i.g] ? i.g : "other"; g[k] = (g[k] || 0) + 1; }
+  return Object.entries(g).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => `${GRP[k].e} ${n}`).join(" · ");
+}
 function postHTML(e) {
   const c = catFor(e), mine = e.uid === me();
   const rx = e.reactions || {};
@@ -476,12 +545,14 @@ function postHTML(e) {
   for (const r of Object.values(rx)) counts[r] = (counts[r] || 0) + 1;
   const myR = rx[me()];
   const chips = Object.entries(counts).filter(([emo]) => REACTS.includes(emo)).map(([emo, n]) => `<button class="rx ${myR === emo ? "mine" : ""}" ${mine ? "" : `data-act="react:${esc(e.id)}:${emo}"`}>${emo}${n > 1 ? `<small>${n}</small>` : ""}</button>`).join("");
-  const verb = c.id === "private" ? `spent <b class="num">${fmt(e.amount)}</b> on something 🙈 secret` : `spent <b class="num">${fmt(e.amount)}</b> on ${c.e} ${c.name.toLowerCase()}`;
+  const m = merFor(e);
+  const verb = c.id === "private" ? `spent <b class="num">${fmt(e.amount)}</b> on something 🙈 secret` : m ? `spent <b class="num">${fmt(e.amount)}</b> on ${m.e} ${esc(m.name)}` : c.id === "private" ? `spent <b class="num">${fmt(e.amount)}</b> on something 🙈 secret` : `spent <b class="num">${fmt(e.amount)}</b> on ${c.e} ${c.name.toLowerCase()}`;
   return `<div class="post">
     ${avatar(e.uid, "sm")}
     <div class="tx">
       <div class="who"><b>${esc(nameOf(e.uid))}</b> ${verb}</div>
       ${e.note && c.id !== "private" ? `<div class="note">“${esc(e.note)}”</div>` : ""}
+      ${Array.isArray(e.items) && e.items.length && c.id !== "private" ? `<div class="note">${basketLine(e.items)} · ${e.items.length} item${e.items.length > 1 ? "s" : ""}</div>` : ""}
       <div class="when">${rel(e.ts)}</div>
       ${chips || !mine ? `<div class="reacts">${chips}${mine ? "" : `<button class="rx add" data-act="picker:${esc(e.id)}" aria-label="React">${S.picker === e.id ? "✕" : "＋😀"}</button>`}</div>` : ""}
       ${S.picker === e.id ? `<div class="picker">${REACTS.map((r) => `<button data-act="react:${esc(e.id)}:${r}">${r}</button>`).join("")}</div>` : ""}
@@ -533,6 +604,26 @@ function statsHTML() {
   const wkend = list.filter((e) => [0, 6].includes(new Date(e.ts).getDay()));
   const wkendShare = Math.round((sum(wkend) / total) * 100);
   const freq = [...cats].sort((x, y) => y.n - x.n)[0];
+  // by app / brand
+  const merMap = {};
+  for (const e of list) { const m = merFor(e); if (!m) continue; (merMap[m.id] ||= { ...m, total: 0, n: 0, c: (CAT[MER[m.id]?.cat] || catFor(e)).c }); merMap[m.id].total += e.amount; merMap[m.id].n++; }
+  const mers = Object.values(merMap).sort((x, y) => y.total - x.total);
+  const merMax = Math.max(1, ...mers.map((m) => m.total));
+  // grocery basket (line items from scanned orders)
+  const grp = {}, itemAgg = {};
+  for (const e of list) {
+    if (!Array.isArray(e.items) || (e.hidden && e.uid !== me())) continue;
+    for (const it of e.items) {
+      const g = GRP[it.g] || GRP.other;
+      (grp[g.id] ||= { ...g, total: 0, n: 0 }); grp[g.id].total += Number(it.p) || 0; grp[g.id].n++;
+      const k = String(it.n).toLowerCase().trim();
+      (itemAgg[k] ||= { n: it.n, g, times: 0, total: 0 }); itemAgg[k].times++; itemAgg[k].total += Number(it.p) || 0;
+    }
+  }
+  const groups = Object.values(grp).sort((x, y) => y.total - x.total);
+  const grpTotal = groups.reduce((a, g) => a + g.total, 0);
+  const grpMax = Math.max(1, ...groups.map((g) => g.total));
+  const topItems = Object.values(itemAgg).sort((x, y) => y.times - x.times || y.total - x.total).slice(0, 6);
 
   return statsShell(ms, who, a, `
     <div class="card pad">
@@ -550,6 +641,17 @@ function statsHTML() {
         <div class="mid"><div><b>${cats[0].e}</b><small>${Math.round((cats[0].total / total) * 100)}% ${cats[0].name}</small></div></div></div>
       <div class="legend">${cats.slice(0, 6).map((c) => `<div><i style="background:${c.c}"></i><span>${c.e} ${c.name}</span><b class="num">${fmtK(c.total)}</b></div>`).join("")}${cats.length > 6 ? `<div><i style="background:var(--fill2)"></i><span>+${cats.length - 6} more</span><b class="num">${fmtK(sum(cats.slice(6).map((c) => ({ amount: c.total }))))}</b></div>` : ""}</div>
     </div></div>
+    ${mers.length ? `<div class="section-h"><h3>By app</h3><span style="color:var(--sub);font-size:13px">${mers.length} app${mers.length > 1 ? "s" : ""}</span></div>
+    <div class="card pad"><div class="hbar">${mers.slice(0, 8).map((m) => `<div class="r"><span style="font-size:20px;text-align:center">${m.e}</span>
+      <div><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><b style="font-weight:600">${esc(m.name)}</b><span style="color:var(--sub)">${m.n}×</span></div><div class="track"><i style="width:${(m.total / merMax) * 100}%;background:${m.c}"></i></div></div>
+      <span class="val num">${fmtK(m.total)}</span></div>`).join("")}</div></div>` : ""}
+    ${groups.length ? `<div class="section-h"><h3>Grocery basket</h3><span style="color:var(--sub);font-size:13px" class="num">${fmtK(grpTotal)} itemised</span></div>
+    <div class="card pad"><div class="hbar">${groups.map((g) => `<div class="r"><span style="font-size:20px;text-align:center">${g.e}</span>
+      <div><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><b style="font-weight:600">${g.name}</b><span style="color:var(--sub)">${Math.round((g.total / grpTotal) * 100)}%</span></div><div class="track"><i style="width:${(g.total / grpMax) * 100}%;background:${g.c}"></i></div></div>
+      <span class="val num">${fmtK(Math.round(g.total))}</span></div>`).join("")}</div>
+      ${topItems.length ? `<div class="group-h" style="margin:18px 0 8px">Bought most often</div>
+      <div class="chips-wrap">${topItems.map((i) => `<span class="ichip"><span>${i.g.e}</span>${esc(i.n)}<small>${i.times}×</small></span>`).join("")}</div>` : ""}
+    </div>` : ""}
     <div class="section-h"><h3>Day by day</h3></div>
     <div class="card pad">
       <div class="bars">${byDay.map((v, i) => `<div class="${v === 0 ? "zero" : ""} ${i === todayIdx ? "today" : ""}" style="height:${(v / mx) * 100}%"></div>`).join("")}
@@ -595,6 +697,7 @@ function meHTML() {
       <button class="setrow" data-act="profile"><span class="ic" style="background:#34C759">🎯</span><span class="t">Monthly budget</span><span class="v num">${fmt(budgetOf(uid))}</span><span class="chev">›</span></button>
     </div>
     <div class="list" style="margin-top:20px">
+      <button class="setrow" data-act="scan"><span class="ic" style="background:linear-gradient(135deg,#6E5BFF,#FF5C8A)">✨</span><span class="t">Scan screenshots with Claude</span><span class="chev">›</span></button>
       <button class="setrow" data-act="export"><span class="ic" style="background:#0A84FF">📤</span><span class="t">Export my spends (CSV)</span><span class="chev">›</span></button>
       <button class="setrow" data-act="install-help"><span class="ic" style="background:#FF9500">📲</span><span class="t">Add to Home Screen</span><span class="chev">›</span></button>
       <button class="setrow" data-act="invite"><span class="ic" style="background:#FF2D78">💌</span><span class="t">Invite a friend</span><span class="chev">›</span></button>
@@ -644,14 +747,18 @@ function openAdd(existing) {
   const st = {
     amt: existing ? String(existing.amount) : "",
     cat: existing?.cat || S.lastCat,
+    merchant: existing?.merchant || "",
     note: existing?.note || "",
     day: existing ? sod(existing.ts) : sod(Date.now()),
     hidden: !!existing?.hidden,
   };
   const today = sod(Date.now());
-  const inner = `${head(existing ? "Edit spend" : "New spend")}
+  const recentM = [...new Set(of(me()).map((x) => x.merchant).filter((x) => MER[x]))].slice(0, 8);
+  const mOrder = [...recentM, ...MERCHANTS.map((m) => m.id).filter((id) => !recentM.includes(id))];
+  const inner = `${head(existing ? "Edit spend" : "New spend", "Cancel", existing ? "" : "✨ Scan")}
     <div class="sh-body">
       <div class="amount"><div class="v num" id="ad-amt"></div></div>
+      <div class="hscroll mchips" id="ad-mer">${mOrder.map((id) => { const m = MER[id]; return `<button type="button" class="mchip" data-m="${m.id}" style="--c:${CAT[m.cat].c}"><span>${m.e}</span>${esc(m.name)}</button>`; }).join("")}</div>
       <div class="cats" id="ad-cats">${CATS.map((c) => `<button type="button" class="cat" data-cat="${c.id}" style="--c:${c.c}"><span class="e">${c.e}</span>${c.name}</button>`).join("")}</div>
       <div class="fields">
         <div class="field"><span style="font-size:20px">📝</span><input id="ad-note" type="text" maxlength="60" placeholder="What was it? (optional)" value="${esc(st.note)}" enterkeyhint="done" /></div>
@@ -680,6 +787,15 @@ function openAdd(existing) {
       $("#ad-save", sh).disabled = !(Number(st.amt) > 0);
     };
     const paintCat = () => sh.querySelectorAll(".cat").forEach((b) => b.classList.toggle("on", b.dataset.cat === st.cat));
+    const paintMer = () => sh.querySelectorAll(".mchip").forEach((b) => b.classList.toggle("on", b.dataset.m === st.merchant));
+    paintMer();
+    $("#ad-mer", sh).onclick = (e) => {
+      const b = e.target.closest(".mchip"); if (!b) return;
+      st.merchant = st.merchant === b.dataset.m ? "" : b.dataset.m;
+      if (st.merchant) st.cat = MER[st.merchant].cat;
+      paintMer(); paintCat();
+    };
+    if (st.merchant) $(`.mchip[data-m="${CSS.escape(st.merchant)}"]`, sh)?.scrollIntoView({ inline: "center", block: "nearest" });
     const paintDay = () => {
       let custom = true;
       sh.querySelectorAll("#ad-day .pill[data-day]").forEach((b) => { const on = Number(b.dataset.day) === st.day; b.classList.toggle("on", on); if (on) custom = false; });
@@ -712,7 +828,7 @@ function openAdd(existing) {
       if (existing && sod(existing.ts) === st.day) ts = existing.ts;
       else if (st.day === sod(Date.now())) ts = Date.now();
       else ts = st.day + 12 * 36e5;
-      const data = { amount, cat: st.cat, note: $("#ad-note", sh).value.trim(), ts, hidden: $("#ad-hide", sh).checked };
+      const data = { amount, cat: st.cat, merchant: st.merchant, note: $("#ad-note", sh).value.trim(), ts, hidden: $("#ad-hide", sh).checked };
       S.lastCat = st.cat; localStorage.setItem("kh-lastcat", st.cat);
       const before = sum(inRange(of(me()), som(0), som(1)));
       closeSheet();
@@ -722,7 +838,7 @@ function openAdd(existing) {
         const c = CAT[st.cat], budget = budgetOf(me());
         const after = before + (ts >= som(0) ? amount : 0);
         if (before <= budget && after > budget) toast("💥", "That one tipped you over budget");
-        else toast(c.e, `${fmt(amount)} on ${c.name.toLowerCase()} · ${pick(["logged!", "noted ✓", "tracked", "got it"])}`);
+        else toast(st.merchant ? MER[st.merchant].e : c.e, `${fmt(amount)} on ${st.merchant ? MER[st.merchant].name : c.name.toLowerCase()} · ${pick(["logged!", "noted ✓", "tracked", "got it"])}`);
       }
     };
     const del = $("#ad-del", sh);
@@ -731,6 +847,114 @@ function openAdd(existing) {
       closeSheet(); await store.deleteExpense(existing.id); toast("🗑️", "Deleted");
     };
     sh.querySelector('[data-sheet="cancel"]').onclick = closeSheet;
+    const scanBtn = sh.querySelector('[data-sheet="ok"]');
+    if (!existing) scanBtn.onclick = () => { closeSheet(); setTimeout(openScan, 320); };
+  });
+}
+
+/* ---------------------------- Scan with Claude ---------------------------- */
+function decodeImport(text) {
+  const raw = String(text || "").trim();
+  const m = raw.match(/KHARCHA1:([A-Za-z0-9_-]+)/) || raw.match(/#import=([A-Za-z0-9_-]+)/) || raw.match(/^([A-Za-z0-9_-]{20,})$/);
+  if (!m) throw new Error("no-code");
+  let b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4) b64 += "=";
+  const json = decodeURIComponent(escape(atob(b64)));
+  const data = JSON.parse(json);
+  if (!Array.isArray(data?.spends)) throw new Error("bad-shape");
+  return data.spends.map((x) => {
+    const amount = Math.round(Number(x?.amount) * 100) / 100;
+    const merchant = MER[x?.merchant] ? x.merchant : "";
+    const cat = CAT[x?.cat] ? x.cat : merchant ? MER[merchant].cat : "other";
+    let ts = new Date(`${/^\d{4}-\d{2}-\d{2}$/.test(x?.date) ? x.date : isoDay(Date.now())}T${/^\d{1,2}:\d{2}$/.test(x?.time || "") ? x.time.padStart(5, "0") : "12:00"}:00`).getTime();
+    if (!Number.isFinite(ts) || ts > Date.now()) ts = Date.now();
+    const name = String(x?.merchantName || "").slice(0, 40);
+    let note = String(x?.note || "").slice(0, 60);
+    if (!merchant && name && !note.toLowerCase().includes(name.toLowerCase())) note = (name + (note ? " · " + note : "")).slice(0, 80);
+    const items = Array.isArray(x?.items) ? x.items.filter((i) => i && i.n).slice(0, 80).map((i) => ({ n: String(i.n).slice(0, 60), q: String(i.q || "").slice(0, 20), p: Number(i.p) || 0, g: GRP[i.g] ? i.g : "other" })) : [];
+    return { amount, cat, merchant, note, ts, items, on: amount > 0 };
+  }).filter((x) => x.amount > 0);
+}
+
+function importCode(code) {
+  let list;
+  try { list = decodeImport(code.startsWith("KHARCHA1:") || code.includes("#import=") ? code : "KHARCHA1:" + code); }
+  catch { toast("🤔", "That doesn't look like a Kharcha scan code"); return false; }
+  if (!list.length) { toast("🧾", "No spends in that scan"); return false; }
+  openReview(list);
+  return true;
+}
+
+function openScan() {
+  openSheet(`${head("Scan with Claude", "Close")}<div class="sh-body" style="padding-top:8px">
+    <div class="scan-hero" aria-hidden="true"><span class="ph">📱</span><span class="arrow">→</span><span class="spark">✨</span><span class="arrow">→</span><span class="ph">🧾</span></div>
+    <p class="scan-lead">Screenshot an order or your GPay history. Claude reads the date, amount, app, category and grocery items, using your own Claude plan.</p>
+    <div class="card pad"><ol class="steps">
+      <li><b class="n">1</b><span>Open the scanner and add your screenshots, then tap <b>Read with Claude</b>.</span></li>
+      <li><b class="n">2</b><span>Tap <b>Copy for Kharcha</b> there.</span></li>
+      <li><b class="n">3</b><span>Come back here and tap <b>Paste result</b>.</span></li>
+    </ol></div>
+    <a class="btn plain" style="margin-top:14px" href="${SCANNER_URL}" target="_blank" rel="noopener">Open scanner ↗</a>
+    <button class="btn primary" id="sc-paste">📋 Paste result</button>
+    <div class="fields" id="sc-manual" style="margin-top:12px" hidden>
+      <div class="field"><input id="sc-code" type="text" placeholder="Long-press here and paste the code" autocapitalize="off" autocomplete="off" spellcheck="false" /></div>
+    </div>
+    <button class="btn plain" id="sc-use" hidden>Use this code</button>
+  </div>`, (sh) => {
+    sh.querySelector('[data-sheet="cancel"]').onclick = closeSheet;
+    const showManual = () => { $("#sc-manual", sh).hidden = false; $("#sc-use", sh).hidden = false; $("#sc-code", sh).focus(); };
+    $("#sc-paste", sh).onclick = async () => {
+      try {
+        const t = await navigator.clipboard.readText();
+        if (t && (t.includes("KHARCHA1:") || t.includes("#import="))) { closeSheet(); setTimeout(() => importCode(t.trim()), 320); return; }
+        toast("📋", "No scan code on the clipboard yet");
+      } catch { toast("📋", "Paste the code into the box below"); }
+      showManual();
+    };
+    $("#sc-use", sh).onclick = () => { const v = $("#sc-code", sh).value.trim(); if (!v) return; closeSheet(); setTimeout(() => importCode(v), 320); };
+  });
+}
+
+function openReview(list) {
+  const mine = of(me());
+  for (const x of list) {
+    x.dupe = mine.some((e) => sod(e.ts) === sod(x.ts) && Math.abs(e.amount - x.amount) < 1 && (!x.merchant || !e.merchant || e.merchant === x.merchant));
+    if (x.dupe) x.on = false;
+  }
+  const row = (x, i) => {
+    const m = MER[x.merchant], c = CAT[x.cat];
+    return `<div class="rv ${x.on ? "" : "off"}" data-i="${i}">
+      <button class="rv-check" data-t="${i}" aria-label="${x.on ? "Skip" : "Include"} this spend">${x.on ? "✓" : ""}</button>
+      <div class="ic" style="--c:${c.c}">${m ? m.e : c.e}</div>
+      <div class="tx"><div class="t1">${esc(m ? m.name : x.note || c.name)}</div>
+        <div class="t2">${dayLabel(x.ts)} · ${timeOf(x.ts)}${x.items.length ? ` · ${x.items.length} items` : ""}${x.dupe ? ` · <span style="color:var(--orange)">looks already added</span>` : ""}</div>
+        ${m && x.note ? `<div class="t2">${esc(x.note)}</div>` : ""}
+        ${x.items.length ? `<div class="t2">${basketLine(x.items)}</div>` : ""}
+        <select class="rv-cat" data-c="${i}" aria-label="Category">${CATS.map((k) => `<option value="${k.id}" ${k.id === x.cat ? "selected" : ""}>${k.e} ${k.name}</option>`).join("")}</select>
+      </div>
+      <div class="amt num">${fmt(x.amount)}</div>
+    </div>`;
+  };
+  const total = () => list.filter((x) => x.on).reduce((a, x) => a + x.amount, 0);
+  const label = () => { const n = list.filter((x) => x.on).length; return n ? `Add ${n} spend${n > 1 ? "s" : ""} · ${fmt(total())}` : "Nothing selected"; };
+  openSheet(`${head(`Review ${list.length} spend${list.length > 1 ? "s" : ""}`, "Cancel")}<div class="sh-body">
+    <p class="scan-lead" style="margin:4px 4px 12px">Untick anything you've already logged. Tap a category to change it.</p>
+    <div class="list" id="rv-list">${list.map(row).join("")}</div>
+    <button class="btn primary" id="rv-add" style="margin-top:14px">${label()}</button>
+  </div>`, (sh) => {
+    sh.querySelector('[data-sheet="cancel"]').onclick = closeSheet;
+    const paint = () => { $("#rv-list", sh).innerHTML = list.map(row).join(""); const b = $("#rv-add", sh); b.textContent = label(); b.disabled = !list.some((x) => x.on); };
+    $("#rv-list", sh).addEventListener("click", (e) => { const t = e.target.closest("[data-t]"); if (!t) return; const x = list[+t.dataset.t]; x.on = !x.on; paint(); });
+    $("#rv-list", sh).addEventListener("change", (e) => { const sel = e.target.closest("[data-c]"); if (!sel) return; list[+sel.dataset.c].cat = sel.value; paint(); });
+    paint();
+    $("#rv-add", sh).onclick = async () => {
+      const chosen = list.filter((x) => x.on);
+      if (!chosen.length) return;
+      closeSheet();
+      for (const x of chosen) await store.addExpense({ amount: x.amount, cat: x.cat, merchant: x.merchant, note: x.note, ts: x.ts, hidden: false, items: x.items.length ? x.items : undefined, source: "scan" });
+      toast("✨", `Added ${chosen.length} spend${chosen.length > 1 ? "s" : ""} · ${fmt(chosen.reduce((a, x) => a + x.amount, 0))}`);
+      S.tab = "home"; render();
+    };
   });
 }
 
@@ -833,6 +1057,7 @@ document.addEventListener("click", async (ev) => {
     case "profile": openProfile(); break;
     case "see-all": openAllHistory(); break;
     case "export": exportCSV(); break;
+    case "scan": openScan(); break;
     case "install-help": openInstallHelp(); break;
     case "invite": invite(); break;
     case "dismiss-install": localStorage.setItem("kh-install-x", "1"); render(); break;
