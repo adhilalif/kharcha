@@ -1,6 +1,6 @@
-import { createStore } from "./store.js";
-import { CATS, CAT, MERCHANTS, MER, GROUPS, GRP } from "./catalog.js";
-import { shrink, scanPrompt, parseScan } from "./scan.js";
+import { createStore } from "./store.js?v=7";
+import { CATS, CAT, MERCHANTS, MER, GROUPS, GRP } from "./catalog.js?v=7";
+import { shrink, scanPrompt, parseScan } from "./scan.js?v=7";
 
 /* ================================================================== */
 /* Constants                                                           */
@@ -114,7 +114,7 @@ function avatar(uid, size = "") {
 /* Boot                                                                */
 /* ================================================================== */
 (async function boot() {
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("./sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
   store = await createStore();
   store.on((evt) => {
     if (evt === "error") toast("⚠️", "Couldn't sync — will retry");
@@ -781,7 +781,11 @@ function openAdd(existing) {
 }
 
 /* ---------------------------- Scan a screenshot (Gemini) ---------------------------- */
-const scanInput = Object.assign(document.createElement("input"), { type: "file", accept: "image/*", multiple: true, hidden: true });
+// Kept invisible but on-screen near the bottom: iOS anchors its Photo Library / Take Photo menu to this element
+const scanInput = Object.assign(document.createElement("input"), { type: "file", accept: "image/*", multiple: true });
+scanInput.setAttribute("aria-hidden", "true");
+scanInput.tabIndex = -1;
+Object.assign(scanInput.style, { position: "fixed", left: "50%", bottom: "calc(var(--tab-h) + 8px)", width: "1px", height: "1px", opacity: "0", pointerEvents: "none", zIndex: "-1" });
 document.body.appendChild(scanInput);
 scanInput.addEventListener("change", () => {
   const files = [...scanInput.files].filter((f) => /^image\//.test(f.type)).slice(0, 5);
@@ -790,6 +794,17 @@ scanInput.addEventListener("change", () => {
 });
 // Must run inside the tap itself so iOS opens the photo picker
 function pickScan() { scanInput.click(); }
+
+function scanErrorText(e) {
+  const m = String(e?.message || e);
+  if (!navigator.onLine || (e?.name === "TypeError" && /failed to fetch|load failed|networkerror/i.test(m))) return "You seem to be offline. Scanning needs internet.";
+  if (/\[(401|403)|app check|permission|unauthenticated|api key/i.test(m)) return "Scanning is blocked on the server side right now. Tell Adhil — it's a setup issue, not your screenshot.";
+  if (/\[429|quota|resource_exhausted|rate/i.test(m)) return "The free scanning limit is used up for now. Try again later, or add it by hand.";
+  if (/\[(500|502|503|504)|high demand|unavailable|overloaded|internal/i.test(m)) return "Gemini is busy right now. Wait a minute and tap Try again.";
+  if (/timeout|timed out|abort/i.test(m)) return "That took too long. Tap Try again.";
+  if (e instanceof SyntaxError) return "The answer came back garbled. Tap Try again.";
+  return "Something went wrong reading that. Tap Try again.";
+}
 
 const tsOf = (x) => { let t = new Date(`${x.date}T${x.time || "12:00"}:00`).getTime(); if (!Number.isFinite(t) || t > Date.now()) t = Date.now(); return t; };
 function markDupes(list) {
@@ -847,7 +862,7 @@ function openScan(files) {
           <div class="sc-reading"><div class="sc-spark">✨</div><b>Reading your screenshot${urls.length > 1 ? "s" : ""}…</b><span>Picking out amounts, dates, apps and items</span></div>
           <div class="sc-skel"><i></i><i></i><i></i></div>`;
       } else if (st.phase === "error") {
-        body.innerHTML = `${thumbs()}<div class="empty"><div class="art">🧐</div><h4>Couldn't read that</h4><p>${esc(st.problem)}</p></div>
+        body.innerHTML = `${thumbs()}<div class="empty"><div class="art">🧐</div><h4>Couldn't read that</h4><p>${esc(st.problem)}</p>${st.detail ? `<p class="sc-detail">${esc(st.detail)}</p>` : ""}</div>
           <button class="btn primary" id="sc-retry">Try again</button><button class="btn plain" id="sc-other">Choose other screenshots</button><button class="btn plain" id="sc-manual">Add it by hand</button>`;
         $("#sc-retry", body).onclick = run;
         $("#sc-other", body).onclick = () => { cleanup(); closeSheet(); pickScan(); };
@@ -915,17 +930,15 @@ function openScan(files) {
         const text = await store.scan(scanPrompt(files.length), images);
         if (st.ctl.cancelled) return;
         const { list, problem } = parseScan(text);
+        st.detail = "";
         if (!list.length) { st.phase = "error"; st.problem = problem || "No spends found in that screenshot. Try one that shows the amount and date clearly."; }
         else { markDupes(list); st.list = list; st.phase = "results"; }
       } catch (e) {
         if (st.ctl.cancelled) return;
         console.error(e);
-        const msg = String(e?.message || e);
         st.phase = "error";
-        st.problem = /quota|429|RESOURCE_EXHAUSTED/i.test(msg) ? "The free Gemini limit is used up for now. Try again in a little while, or add it by hand."
-          : /network|fetch|offline/i.test(msg) || !navigator.onLine ? "You seem to be offline. Scanning needs internet."
-          : e instanceof SyntaxError ? "The answer came back garbled. Tap Try again."
-          : "Something went wrong reading that. Tap Try again.";
+        st.problem = scanErrorText(e);
+        st.detail = String(e?.message || e).replace(/https?:\/\/\S+/g, "").slice(0, 140);
       }
       paint();
     }

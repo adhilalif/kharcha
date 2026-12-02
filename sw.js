@@ -1,8 +1,8 @@
 // Offline support: app files are network-first (so updates land right away),
 // the Firebase SDK from gstatic is cache-first. Firestore traffic is never intercepted.
-const CACHE = "kharcha-v6";
+const CACHE = "kharcha-v7";
 const SHELL = [
-  "./", "./index.html", "./styles.css", "./app.js", "./store.js", "./catalog.js", "./scan.js", "./firebase-config.js", "./manifest.webmanifest",
+  "./", "./index.html", "./styles.css?v=7", "./app.js?v=7", "./store.js?v=7", "./catalog.js?v=7", "./scan.js?v=7", "./firebase-config.js?v=7", "./manifest.webmanifest",
   "./icons/apple-touch-icon.png", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/logo.png", "./icons/favicon.png",
 ];
 
@@ -20,7 +20,7 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   if (url.origin === location.origin) {
     e.respondWith(
-      fetch(req).then((res) => {
+      fetch(req, { cache: "no-cache" }).then((res) => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
         return res;
       }).catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match("./index.html")))

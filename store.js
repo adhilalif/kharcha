@@ -1,12 +1,12 @@
 // Data layer. Two backends with the same shape:
 //  - FirebaseStore: real shared data (Auth email/password + Firestore)
 //  - DemoStore: local-only sample data, used when no Firebase config is set or ?demo is in the URL
-import { firebaseConfig } from "./firebase-config.js";
+import { firebaseConfig } from "./firebase-config.js?v=7";
 
 const SDK = "https://www.gstatic.com/firebasejs/13.3.0";
 // Free Gemini models (no billing needed) used through Firebase AI Logic for screenshot reading.
 // Flash-Lite answers in a couple of seconds; Flash is the fallback when Lite is busy or fails.
-export const AI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+export const AI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite"];
 const LIVE_WINDOW_DAYS = 120; // live-synced history; older months are fetched on demand
 
 export async function createStore() {
@@ -109,7 +109,10 @@ class FirebaseStore extends Emitter {
     let lastErr;
     for (const m of this.ai) {
       try { const res = await m.generateContent(parts); return res.response.text(); }
-      catch (e) { lastErr = e; console.warn("scan model failed, trying next", e?.message); }
+      catch (e) {
+        lastErr = e; console.warn("scan model failed, trying next", e?.message);
+        if (/\[(401|403)|app check|unauthenticated|permission/i.test(String(e?.message))) break; // same answer from every model
+      }
     }
     throw lastErr;
   }

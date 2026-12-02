@@ -327,6 +327,7 @@ img { display: block; }
 .rv-cat { margin-top: 8px; font-size: 16px; padding: 5px 8px; border-radius: 9px; border: 0; background: var(--fill); max-width: 100%; }
 
 /* in-app scan */
+.sc-detail { font-size: 12px !important; color: var(--sub2) !important; margin-top: 8px !important; word-break: break-word; }
 .sc-thumbs { display: flex; gap: 8px; justify-content: center; padding: 10px 0 4px; }
 .sc-thumbs img { width: 64px; height: 112px; object-fit: cover; border-radius: 12px; box-shadow: var(--shadow); border: .5px solid var(--sep); }
 .sc-thumbs img:nth-child(odd) { transform: rotate(-4deg); } .sc-thumbs img:nth-child(even) { transform: rotate(4deg) translateY(4px); }

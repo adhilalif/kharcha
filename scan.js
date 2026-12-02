@@ -1,5 +1,5 @@
 // Screenshot reading: image prep, the prompt Gemini gets, and parsing its answer
-import { CATS, CAT, MERCHANTS, MER, GROUPS, GRP } from "./catalog.js";
+import { CATS, CAT, MERCHANTS, MER, GROUPS, GRP } from "./catalog.js?v=7";
 const isoDay = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 export async function shrink(file) {
@@ -28,6 +28,7 @@ Extract every money-OUT spend the user made. Rules:
 - time: "HH:MM" 24-hour if visible, else "".
 - merchant: one of these ids when it matches, else "": ${MERCHANTS.map((m) => m.id).join(", ")}. merchantName: the shop, app or payee name as shown.
 - cat: one of ${CATS.map((c) => c.id).join(", ")}. For UPI payments to a shop or person, judge from the name (a vegetable vendor is groceries, a cafe is coffee; a person's name with no clue is other).
+- Petrol pumps and fuel stations (names with PETROLEUM, FUEL, HP, IOCL, Indian Oil, Bharat Petroleum, Shell, Nayara) are merchant "petrol", cat "transport". Swiggy Instamart orders are merchant "instamart". Payment app lists may show only the payee, amount and date: still return each one.
 - note: under 40 characters saying what it was, e.g. "Chicken biryani + raita" or "UPI to Ramesh Kumar".
 - items: ONLY for grocery and shopping orders whose line items are visible. Each item: n (short clean product name), q (pack size or quantity as shown, e.g. "500 ml x 2", or ""), p (price paid for that line, number, 0 if not shown), g (one of ${GROUPS.map((g) => g.id).join(", ")}). Eggs, chicken and fish are meat. Rice, atta, dal, oil, spices and sugar are staples. Add delivery or handling fees as an item with g "other" only if shown. Restaurant orders get items: [] and the dishes go in note.
 If you can't read any spend, return {"spends":[],"problem":"short reason"}.
